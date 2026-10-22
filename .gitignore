@@ -1,0 +1,27 @@
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+
+# direnv
+.direnv
+
+# pre-commit
+.pre-commit-config.yaml
+
+# Binaries & build artifacts
+/dist/
+/site/
+*.exe
+*.test
+
+# Local runtime directories
+/output/
+/spool/
+*.parquet
+*.spool
+*.tmp
+*.tmp.parquet
+
+# OS artifacts
+.DS_Store

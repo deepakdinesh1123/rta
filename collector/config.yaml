@@ -1,0 +1,52 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  batch:
+    send_batch_size: 1024
+    timeout: 500ms
+
+exporters:
+  parquet:
+    spool_directory: ./data/spool
+    output_directory: ./output
+    max_segment_size_bytes: 33554432
+    max_segment_duration: 15s
+    max_segment_spans: 50000
+    compression: snappy
+    storage:
+      enabled: true
+      endpoint: http://127.0.0.1:8333
+      bucket: rta-telemetry
+      region: us-east-1
+      force_path_style: true
+      prefix: ""
+    sending_queue:
+      enabled: true
+      queue_size: 1000
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 5m
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [parquet]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [parquet]
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      level: none

@@ -1,0 +1,7 @@
+{
+  "go.alternateTools": {
+    "go": "${workspaceFolder}/.devenv/profile/bin/go",
+    "gopls": "${workspaceFolder}/.devenv/profile/bin/gopls"
+  }
+}
+

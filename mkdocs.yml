@@ -1,0 +1,66 @@
+site_name: "RTA — Real-Time Analytics"
+site_description: "High-performance OpenTelemetry traces to Parquet exporter pipeline"
+repo_name: "rta"
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - attr_list
+  - md_in_html
+
+extra_javascript:
+  - javascripts/mermaid.min.js
+
+nav:
+  - Overview: index.md
+  - Design Specifications:
+      - 01. Architecture Overview: design/01-architecture-overview.md
+      - 02. Collector Exporter Component: design/02-collector-exporter-component.md
+      - 03. Durability & WAL Protocol: design/03-durability-and-wal-protocol.md
+      - 04. Trace Schema & Arrow Mapping: design/04-trace-schema-and-arrow-mapping.md
+      - 05. Rotation & Memory Management: design/05-rotation-and-memory-management.md
+      - 06. Future Phases Architecture: design/06-future-phases.md
+      - 07. Metrics Schema & Arrow Mapping: design/07-metrics-schema-and-arrow-mapping.md
+  - Technical Specifications:
+      - Tech Stack & Compatibility: tech/tech-stack-and-compatibility.md
+      - Spool / WAL Binary Format: tech/spool-wal-format-spec.md
+      - Trace Parquet Schema & DuckDB: tech/parquet-schema-spec.md
+      - Metrics Parquet Schema & DuckDB: tech/metrics-parquet-schema-spec.md
+      - Configuration Specification: tech/configuration-spec.md
+      - Testing & Benchmarking Guide: tech/testing-and-benchmarking-guide.md
+

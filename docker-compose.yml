@@ -1,0 +1,95 @@
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: "server -s3 -dir=/data -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json"
+    ports:
+      - "8333:8333" # S3 API
+      - "8888:8888" # Filer UI & HTTP
+      - "9333:9333" # Master
+    volumes:
+      - seaweed_data:/data
+    configs:
+      - source: s3-config
+        target: /etc/seaweedfs/s3.json
+    restart: unless-stopped
+
+  collector:
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    environment:
+      - S3_ENDPOINT=http://seaweedfs:8333
+      - S3_BUCKET=rta-telemetry
+      - S3_REGION=us-east-1
+      - OTLP_GRPC_ENDPOINT=0.0.0.0:4317
+      - OTLP_HTTP_ENDPOINT=0.0.0.0:4318
+    depends_on:
+      - seaweedfs
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: dashboard
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    depends_on:
+      - collector
+    restart: unless-stopped
+
+  telemetrygen:
+    profiles:
+      - telemetry
+    build:
+      context: cmd/telemetrygen
+      dockerfile: Dockerfile
+    environment:
+      - OTLP_ENDPOINT=collector:4317
+    depends_on:
+      - collector
+
+configs:
+  s3-config:
+    content: |
+      {
+        "identities": [
+          {
+            "name": "admin",
+            "credentials": [
+              {
+                "accessKey": "any",
+                "secretKey": "any"
+              }
+            ],
+            "actions": [
+              "Admin",
+              "Read",
+              "Write",
+              "List",
+              "Tagging"
+            ]
+          },
+          {
+            "name": "anonymous",
+            "credentials": [
+              {
+                "accessKey": "",
+                "secretKey": ""
+              }
+            ],
+            "actions": [
+              "Read:rta-telemetry",
+              "List:rta-telemetry",
+              "Read:rta-telemetry/*",
+              "List:rta-telemetry/*"
+            ]
+          }
+        ]
+      }
+
+volumes:
+  seaweed_data:
+

@@ -2,14 +2,14 @@ receivers:
   otlp:
     protocols:
       grpc:
-        endpoint: 127.0.0.1:4317
+        endpoint: ${env:OTLP_GRPC_ENDPOINT:-0.0.0.0:4317}
       http:
-        endpoint: 127.0.0.1:4318
+        endpoint: ${env:OTLP_HTTP_ENDPOINT:-0.0.0.0:4318}
 
 processors:
   batch:
-    send_batch_size: 1024
-    timeout: 500ms
+    send_batch_size: 8192
+    timeout: 1s
 
 exporters:
   parquet:
@@ -21,14 +21,14 @@ exporters:
     compression: snappy
     storage:
       enabled: true
-      endpoint: http://127.0.0.1:8333
-      bucket: rta-telemetry
-      region: us-east-1
+      endpoint: ${env:S3_ENDPOINT:-http://127.0.0.1:8333}
+      bucket: ${env:S3_BUCKET:-rta-telemetry}
+      region: ${env:S3_REGION:-us-east-1}
       force_path_style: true
       prefix: ""
     sending_queue:
       enabled: true
-      queue_size: 1000
+      queue_size: 50000
     retry_on_failure:
       enabled: true
       initial_interval: 1s

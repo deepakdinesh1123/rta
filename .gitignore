@@ -1,27 +1,49 @@
-# Devenv
+# Devenv & direnv
 .devenv*
 devenv.local.nix
 devenv.local.yaml
+.direnv/
 
-# direnv
-.direnv
-
-# pre-commit
+# Pre-commit
 .pre-commit-config.yaml
 
-# Binaries & build artifacts
-/dist/
-/site/
+# Binaries & Build Artifacts
+dist/
+site/
 *.exe
 *.test
+*.out
+*.prof
+*.pprof
 
-# Local runtime directories
-/output/
-/spool/
+# Node & Frontend (Dashboard)
+node_modules/
+.pnpm-store/
+.playwright/
+.playwright-cli/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.vite/
+.env.local
+.env.*.local
+
+# Local Runtime & Telemetry Storage
+output/
+spool/
 *.parquet
 *.spool
 *.tmp
 *.tmp.parquet
+*.duckdb
+*.duckdb.wal
 
-# OS artifacts
+# Editor & OS Artifacts
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

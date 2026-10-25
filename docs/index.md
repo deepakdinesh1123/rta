@@ -22,6 +22,8 @@ Detailed architectural concepts, component boundaries, state machines, and lifec
    - S3-compatible object storage adapter, SeaweedFS vs. RustFS local evaluation, file manifest API, DuckDB-Wasm in-browser query execution, restart-safe compaction, and DuckLake lakehouse catalog architecture.
 7. [07. Metrics Schema & Arrow Mapping Design](design/07-metrics-schema-and-arrow-mapping.md)
    - Ingestion and normalization of `pmetric.Metrics`, unified Arrow columnar table for Gauges, Sums, and Histograms, and time-series DuckDB rollups.
+8. [08. Web Dashboard Architecture](design/08-web-dashboard-architecture.md)
+   - DuckDB-Wasm in-browser analytics engine, dual charting strategy (uPlot + ECharts), HTTP Range requests over S3, and interactive trace waterfall visualization.
 
 ---
 
@@ -41,4 +43,6 @@ Concrete engineering parameters, binary protocols, configuration structures, and
    - Exporter `Config` struct, Collector `config.yaml`, and OpenTelemetry Collector Builder (`ocb`) manifest.
 6. [Testing & Benchmarking Guide](tech/testing-and-benchmarking-guide.md)
    - Automated unit, integration, and crash recovery test suites, `telemetrygen` instructions (traces + metrics), and benchmark reporting standards.
+7. [Dashboard Technical Specification & Protocols](tech/dashboard-tech-spec.md)
+   - Pinned dependencies, Web Worker query protocols for DuckDB-Wasm, S3 HTTP Range headers, and TypeScript interfaces.
 

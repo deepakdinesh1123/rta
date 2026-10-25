@@ -165,7 +165,7 @@ processors:
   - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.119.0
 
 exporters:
-  - gomod: github.com/rta/parquetexporter v0.1.0
+  - gomod: github.com/deepakdinesh1123/rta/parquetexporter v0.1.0
     path: ../exporter/parquetexporter
 ```
 

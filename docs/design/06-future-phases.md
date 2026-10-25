@@ -87,9 +87,52 @@ sequenceDiagram
 
 ---
 
-## Phase 5: Restart-Safe Compaction
+## Phase 4: Logs Signal & Parquet Storage
 
-Small, frequent flushes (e.g. 15-second intervals) generate small Parquet files that degrade analytical scan speeds over days or months. The compactor merges multiple small files into optimal analytical files (e.g. 128MB to 256MB).
+While traces and metrics were implemented in Phases 1 and 2, **Phase 4** extends the pipeline to ingest OpenTelemetry log telemetry (`plog.Logs`).
+
+```mermaid
+flowchart LR
+    OTLPLogs["OTLP Logs\n(:4317/:4318)"] --> Receiver["Collector OTLP Receiver"]
+    Receiver --> BatchProc["Batch Processor"]
+    BatchProc --> LogExporter["Parquet Exporter\n(ConsumeLogs)"]
+    LogExporter --> ArrowNorm["Arrow Normalization\n(16-column schema)"]
+    ArrowNorm --> ParquetWrite["Atomic Parquet Writer\n(/output/logs/*.parquet)"]
+    ParquetWrite --> S3Up["S3 Streaming Uploader\n(s3://.../logs/...)"]
+```
+
+### Key Capabilities:
+1. **Columnar Normalization**: Maps structured log records into a versioned 16-column Arrow schema (`timestamp_unix_nano`, `observed_timestamp_unix_nano`, `severity_number`, `severity_text`, `body_string`, `body_json`, `trace_id`, `span_id`, `service_name`, attributes).
+2. **Body Polymorphism**: OpenTelemetry log bodies can be simple strings or complex nested JSON maps/slices. Structured bodies are automatically serialized to canonical JSON strings, enabling fast DuckDB vectorized extraction (`body_json->>'error_code'`).
+3. **Trace-to-Log Correlation**: Log records carry optional `trace_id` and `span_id` fields, enabling instantaneous zero-copy joins in DuckDB between trace waterfalls and corresponding application log lines.
+
+---
+
+## Phase 5: Durable Spool & WAL Protocol
+
+Before data is written to Parquet, an exporter-owned append-only write-ahead log (WAL) provides crash-resilient durability.
+
+```mermaid
+flowchart TD
+    Ingest["ConsumeTraces / Metrics / Logs"] --> WAL[".spool.tmp write"]
+    WAL --> Sync["file.Sync() (fsync boundary)"]
+    Sync --> Ack["Return nil (Ack upstream)"]
+    Sync --> RotateCheck{"Rotation Trigger?\n(32MB / 15s / 50k items)"}
+    RotateCheck -->|Yes| Rotate["Atomic Rename to .spool"]
+    Rotate --> Worker["Background Rotation Worker"]
+    Worker --> Parquet["Convert to Parquet & Upload S3"]
+    Worker --> Cleanup["Retire Spool Segment"]
+```
+
+### Invariants:
+1. Telemetry is acknowledged upstream *only* after `file.Sync()` on the spool segment.
+2. Abrupt crashes (`kill -9`, power loss) trigger a startup reconciliation worker in `Start()` that scans for un-rotated or un-uploaded spool segments and converts them without telemetry loss.
+
+---
+
+## Phase 6: Restart-Safe Compaction & Benchmarks
+
+Small, frequent flushes (e.g. 15-second intervals) generate small Parquet files that degrade analytical scan speeds over days or months. The compactor merges multiple small files into optimal analytical files (e.g. 128MB to 256MB) across traces, metrics, and logs.
 
 ```mermaid
 flowchart TD

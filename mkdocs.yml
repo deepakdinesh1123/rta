@@ -56,6 +56,7 @@ nav:
       - 05. Rotation & Memory Management: design/05-rotation-and-memory-management.md
       - 06. Future Phases Architecture: design/06-future-phases.md
       - 07. Metrics Schema & Arrow Mapping: design/07-metrics-schema-and-arrow-mapping.md
+      - 08. Web Dashboard Architecture: design/08-web-dashboard-architecture.md
   - Technical Specifications:
       - Tech Stack & Compatibility: tech/tech-stack-and-compatibility.md
       - Spool / WAL Binary Format: tech/spool-wal-format-spec.md
@@ -63,4 +64,5 @@ nav:
       - Metrics Parquet Schema & DuckDB: tech/metrics-parquet-schema-spec.md
       - Configuration Specification: tech/configuration-spec.md
       - Testing & Benchmarking Guide: tech/testing-and-benchmarking-guide.md
+      - Dashboard Technical Specification: tech/dashboard-tech-spec.md
 

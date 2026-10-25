@@ -65,32 +65,26 @@ devenv tasks run check:all
 devenv tasks run collector:build
 ```
 
-### 3. Run Pipeline Locally
+### 3. Run Pipeline via Docker Compose
 
-1. **Start Local S3 Object Store (SeaweedFS)**:
-   ```bash
-   weed server -s3 -dir=/tmp/weed_data -s3.port=8333
-   ```
+Start the full stack (SeaweedFS, Collector, and Dashboard):
+```bash
+docker compose up -d
+```
+Access the dashboard at `http://localhost:3000`.
 
-2. **Start RTA Collector**:
-   ```bash
-   ./dist/rta-collector --config collector/config.yaml
-   ```
+To generate synthetic telemetry on demand:
+```bash
+docker compose --profile telemetry up telemetrygen
+# or run as a one-shot container:
+docker compose run --rm telemetrygen
+```
 
-3. **Generate Synthetic Telemetry**:
-   ```bash
-   # Generate 10,000 traces and 5,000 metrics
-   devenv tasks run telemetry:all
-   ```
-
-4. **Verify Output via DuckDB**:
-   ```bash
-   # Query traces in S3 (SeaweedFS)
-   devenv tasks run verify:s3:traces
-
-   # Query metrics in S3 (SeaweedFS)
-   devenv tasks run verify:s3:metrics
-   ```
+Verify output Parquet files in S3 using DuckDB:
+```bash
+devenv tasks run verify:s3:traces
+devenv tasks run verify:s3:metrics
+```
 
 ---
 
@@ -102,9 +96,9 @@ devenv tasks run collector:build
 | **1** | **Minimal Exporter Skeleton**: Collector component lifecycle, factory, and OCB distribution. | **COMPLETED** |
 | **2** | **Parquet Engine, Schemas & S3 Storage**: Arrow Go v18 schemas, atomic writer, S3 streaming, DuckDB S3 validation. | **COMPLETED** |
 | **3** | **Web Dashboard**: DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, trace waterfall and metric charts. | **IN PROGRESS** |
-| **4** | **Durable Spool & WAL Protocol**: Append-only WAL, fsync boundary, rotation worker, startup crash recovery. | Pending |
-| **5** | **End-to-End Benchmarks & Compaction**: Real-world benchmark harness and small-file compactor. | Pending |
-| **6** | **Logs Signal & Retention**: OpenTelemetry logs signal (`plog.Logs`) Arrow normalization and tiered retention. | Future |
+| **4** | **Logs Signal & Storage**: OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | Pending |
+| **5** | **Durable Spool & WAL Protocol**: Append-only WAL, fsync boundary, rotation worker, startup crash recovery. | Pending |
+| **6** | **End-to-End Benchmarks & Compaction**: Real-world benchmark harness across traces, metrics, logs, and small-file compactor. | Pending |
 | **7** | **DuckLake Catalog & Lakehouse Architecture**: Relational metadata catalog, ACID commits, sub-10ms partition pruning. | Future |
 
 ---
@@ -128,3 +122,4 @@ devenv tasks run docs:serve
 ## License
 
 Apache-2.0
+

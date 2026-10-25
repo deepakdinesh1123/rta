@@ -86,6 +86,7 @@ Deep design specifications and concrete technical definitions have been separate
 - [05. File Rotation & Memory Management Design](file:///Users/deepak/Deepak/github/rta/docs/design/05-rotation-and-memory-management.md): Rotation triggers (size, time, record count), bounded queues, and graceful shutdown sequence.
 - [06. Future Phases Architecture](file:///Users/deepak/Deepak/github/rta/docs/design/06-future-phases.md): S3-compatible object storage adapter (SeaweedFS/RustFS/AWS S3), file manifest API, DuckDB-Wasm queries, and compaction.
 - [07. Metrics Schema & Arrow Mapping Design](file:///Users/deepak/Deepak/github/rta/docs/design/07-metrics-schema-and-arrow-mapping.md): Normalization of `pmetric.Metrics`, unified Arrow columnar table for Gauges, Sums, and Histograms, and time-series DuckDB rollups.
+- [08. Web Dashboard Architecture](file:///Users/deepak/Deepak/github/rta/docs/design/08-web-dashboard-architecture.md): DuckDB-Wasm in-browser query engine, dual-charting strategy (uPlot + Apache ECharts), HTTP Range requests over S3, and interactive trace waterfall visualization.
 
 ### Technical Specifications (`docs/tech/`)
 - [Tech Stack & Compatibility Matrix](file:///Users/deepak/Deepak/github/rta/docs/tech/tech-stack-and-compatibility.md): Pinned versions (Collector v0.119+, Arrow Go v18, Go 1.23+, devenv, SeaweedFS).
@@ -94,6 +95,7 @@ Deep design specifications and concrete technical definitions have been separate
 - [Metrics Parquet Schema & DuckDB Verification](file:///Users/deepak/Deepak/github/rta/docs/tech/metrics-parquet-schema-spec.md): Parquet schema for metrics, data points, histograms, and DuckDB time-series rollups.
 - [Configuration Specification](file:///Users/deepak/Deepak/github/rta/docs/tech/configuration-spec.md): Exporter `Config` struct, Collector `config.yaml`, and builder manifest (`builder-config.yaml`).
 - [Testing & Benchmarking Guide](file:///Users/deepak/Deepak/github/rta/docs/tech/testing-and-benchmarking-guide.md): Unit/integration/crash recovery tests, `telemetrygen` instructions (traces + metrics), and benchmark metrics.
+- [Dashboard Technical Specification & Protocols](file:///Users/deepak/Deepak/github/rta/docs/tech/dashboard-tech-spec.md): Pinned frontend dependencies, Web Worker query protocols for DuckDB-Wasm, S3 HTTP Range headers, and TypeScript interfaces.
 
 ---
 
@@ -103,15 +105,17 @@ Deep design specifications and concrete technical definitions have been separate
 .
 ├── AGENTS.md                  # This file
 ├── README.md                  # User-facing README and quickstart
-├── devenv.nix                 # Hermetic Nix/devenv environment definition
+├── devenv.nix                 # Root composed devenv environment (imports service modules)
 ├── devenv.yaml                # Devenv configuration
 ├── mkdocs.yml                 # Material for MkDocs documentation config
 ├── docs/                      # Technical and design documentation
+│   ├── devenv.nix             # Documentation dependencies (mkdocs-material) & tasks
 │   ├── index.md               # Documentation entry point
 │   ├── design/                # Architectural & subsystem designs
 │   └── tech/                  # Binary formats, schemas, and configurations
 ├── go.mod                     # Root Go module
 ├── exporter/
+│   ├── devenv.nix             # Go toolchain, linter, test tasks
 │   └── parquetexporter/       # Custom OpenTelemetry traces & metrics exporter
 │       ├── config.go          # Configuration struct & validation
 │       ├── factory.go         # Collector component factory (Traces + Metrics)
@@ -126,8 +130,21 @@ Deep design specifications and concrete technical definitions have been separate
 │       ├── recovery.go        # Startup reconciliation & tail repair
 │       └── *_test.go          # Unit and crash recovery test suites
 ├── collector/
+│   ├── devenv.nix             # Collector builder, SeaweedFS, DuckDB verification tasks
 │   ├── builder-config.yaml    # OpenTelemetry Collector Builder (OCB) manifest
 │   └── config.yaml            # Runnable Collector pipeline configuration (traces + metrics)
+├── dashboard/                 # Web Dashboard (DuckDB-Wasm + Mosaic + Observable Plot)
+│   ├── devenv.nix             # Node.js 22, pnpm, dashboard dev & build tasks
+│   ├── package.json           # Pinned dependencies (@uwdata/vgplot, @duckdb/duckdb-wasm, etc.)
+│   ├── vite.config.ts         # Vite bundler, worker format, cross-origin isolation
+│   ├── tsconfig.json          # TypeScript strict configuration
+│   ├── index.html             # SPA entry HTML
+│   └── src/
+│       ├── main.tsx           # Application bootstrap
+│       ├── App.tsx            # Main dashboard shell & navigation
+│       ├── components/        # UI views (traces, metrics, custom builder, sql)
+│       ├── db/                # Mosaic Coordinator & DuckDB-Wasm Web Worker
+│       └── types/             # Telemetry & chart specification interfaces
 ├── integration/               # End-to-end integration tests
 └── scripts/                   # Development, benchmark, and validation scripts
 ```
@@ -214,10 +231,10 @@ devenv up
 | **0** | **Environment & Docs** | `devenv.nix`, `docs/design/*`, `docs/tech/*`, revised `AGENTS.md`, MkDocs. | **COMPLETED** |
 | **1** | **Minimal Exporter Skeleton** | Custom exporter skeleton for traces & metrics, Collector builder manifest, test sink. | **COMPLETED** |
 | **2** | **Parquet Engine, Schemas & S3 Storage** | Arrow Go v18 integration for traces & metrics, atomic Parquet writer with fsync, S3 storage uploader (SeaweedFS/AWS S3), DuckDB S3 verification. | **COMPLETED** |
-| **3** | **Web Dashboard** | DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, traces waterfall and metric time-series visualizations. | In Progress |
-| **4** | **Durable Spool & WAL Protocol** | Append-only spool, fsync boundary, rotation worker, startup crash recovery and tail repair. | Pending |
-| **5** | **End-to-End Benchmarks & Compaction** | Real-world benchmark harness (OTLP -> WAL -> Parquet -> S3 -> DuckDB), small-file compactor. | Pending |
-| **6** | **Logs Signal & Retention** | OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, and tiered retention. | Future |
+| **3** | **Web Dashboard** | DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, traces waterfall and metric time-series visualizations. | **COMPLETED** |
+| **4** | **Logs Signal & Storage** | OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | Pending |
+| **5** | **Durable Spool & WAL Protocol** | Append-only spool, fsync boundary, rotation worker, startup crash recovery and tail repair. | Pending |
+| **6** | **End-to-End Benchmarks & Compaction** | Real-world benchmark harness (OTLP -> WAL -> Parquet -> S3 -> DuckDB), small-file compactor. | Pending |
 | **7** | **DuckLake Catalog & Lakehouse Architecture** | DuckLake metadata catalog (DuckDB/PostgreSQL), ACID commit transactions, sub-10ms partition pruning without S3 object listing, and hybrid server/browser query coordination. | Future |
 
 ---

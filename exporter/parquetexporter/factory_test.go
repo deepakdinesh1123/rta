@@ -69,6 +69,25 @@ func TestFactory_CreateMetrics(t *testing.T) {
 	assert.NoError(t, exp.Shutdown(context.Background()))
 }
 
+func TestFactory_CreateLogs(t *testing.T) {
+	factory := NewFactory()
+	cfg := factory.CreateDefaultConfig()
+	pCfg := cfg.(*Config)
+	pCfg.SpoolDirectory = t.TempDir()
+	pCfg.OutputDirectory = t.TempDir()
+
+	exp, err := factory.CreateLogs(
+		context.Background(),
+		exportertest.NewNopSettings(factory.Type()),
+		cfg,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, exp)
+
+	assert.NoError(t, exp.Start(context.Background(), nil))
+	assert.NoError(t, exp.Shutdown(context.Background()))
+}
+
 func TestFactory_CreateTraces_InvalidConfig(t *testing.T) {
 	factory := NewFactory()
 	_, err := factory.CreateTraces(
@@ -82,6 +101,16 @@ func TestFactory_CreateTraces_InvalidConfig(t *testing.T) {
 func TestFactory_CreateMetrics_InvalidConfig(t *testing.T) {
 	factory := NewFactory()
 	_, err := factory.CreateMetrics(
+		context.Background(),
+		exportertest.NewNopSettings(factory.Type()),
+		nil,
+	)
+	require.Error(t, err)
+}
+
+func TestFactory_CreateLogs_InvalidConfig(t *testing.T) {
+	factory := NewFactory()
+	_, err := factory.CreateLogs(
 		context.Background(),
 		exportertest.NewNopSettings(factory.Type()),
 		nil,

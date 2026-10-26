@@ -6,6 +6,7 @@ import { TopBar, RefreshInterval } from './components/common/TopBar';
 import { ServicesOverview } from './components/services/ServicesOverview';
 import { TracesExplorer } from './components/traces/TracesExplorer';
 import { MetricsExplorer } from './components/metrics/MetricsExplorer';
+import { LogsExplorer } from './components/logs/LogsExplorer';
 import { DashboardOverview } from './components/dashboards/DashboardOverview';
 import { CustomBuilder } from './components/builder/CustomBuilder';
 import { SQLEditor } from './components/sql/SQLEditor';
@@ -20,6 +21,7 @@ export const App: React.FC = () => {
   const [refreshInterval, setRefreshInterval] = useState<RefreshInterval>('off');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
+  const [targetTraceId, setTargetTraceId] = useState<string | null>(null);
 
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [initError, setInitError] = useState<string | null>(null);
@@ -92,6 +94,17 @@ export const App: React.FC = () => {
     setActiveTab('metrics');
   };
 
+  const navigateToLogs = (traceId?: string) => {
+    if (traceId) {
+      setTargetTraceId(traceId);
+    }
+    setActiveTab('logs');
+  };
+
+  const navigateToTrace = (traceId: string) => {
+    setActiveTab('traces');
+  };
+
   return (
     <div className="min-h-screen flex bg-[#090d16] text-slate-100 font-sans antialiased overflow-hidden">
       {/* Collapsible Observability Sidebar */}
@@ -159,6 +172,7 @@ export const App: React.FC = () => {
                 bucket={bucket}
                 timeFilter={timeFilter}
                 refreshTrigger={refreshTrigger}
+                onNavigateToLogs={navigateToLogs}
               />
             )}
 
@@ -170,6 +184,19 @@ export const App: React.FC = () => {
                 bucket={bucket}
                 timeFilter={timeFilter}
                 refreshTrigger={refreshTrigger}
+              />
+            )}
+
+            {activeTab === 'logs' && (
+              <LogsExplorer
+                services={services}
+                selectedService={selectedService}
+                onServiceChange={setSelectedService}
+                bucket={bucket}
+                timeFilter={timeFilter}
+                refreshTrigger={refreshTrigger}
+                initialTraceId={targetTraceId}
+                onNavigateToTrace={navigateToTrace}
               />
             )}
 
@@ -192,7 +219,7 @@ export const App: React.FC = () => {
             </span>
           </div>
           <div className="hidden sm:flex items-center gap-3">
-            <span>OTel Traces & Metrics Pipeline</span>
+            <span>OTel Traces, Metrics & Logs Pipeline</span>
             <span>•</span>
             <span className="text-slate-400">RTA Observability Suite</span>
           </div>

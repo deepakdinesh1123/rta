@@ -1,13 +1,14 @@
 import React from 'react';
 import { TraceSpanRow } from '../../types/telemetry';
-import { X, Tag, Server, Clock, AlertTriangle } from 'lucide-react';
+import { X, Tag, Server, Clock, AlertTriangle, FileText } from 'lucide-react';
 
 interface SpanDrawerProps {
   span: TraceSpanRow | null;
   onClose: () => void;
+  onNavigateToLogs?: (traceId: string) => void;
 }
 
-export const SpanDrawer: React.FC<SpanDrawerProps> = ({ span, onClose }) => {
+export const SpanDrawer: React.FC<SpanDrawerProps> = ({ span, onClose, onNavigateToLogs }) => {
   if (!span) return null;
 
   const parseJSON = (str: string | null) => {
@@ -70,6 +71,16 @@ export const SpanDrawer: React.FC<SpanDrawerProps> = ({ span, onClose }) => {
             </span>
           </div>
         </div>
+
+        {onNavigateToLogs && (
+          <button
+            onClick={() => onNavigateToLogs(span.trace_id)}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 rounded-lg text-xs font-mono font-medium transition-colors"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>View Correlated Logs</span>
+          </button>
+        )}
 
         {/* Error message if present */}
         {span.status_message && (

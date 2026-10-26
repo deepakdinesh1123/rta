@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -80,11 +82,13 @@ func main() {
 
 	traceClient := ptraceotlp.NewGRPCClient(conn)
 	metricClient := pmetricotlp.NewGRPCClient(conn)
+	logClient := plogotlp.NewGRPCClient(conn)
 	ctx := context.Background()
 
 	now := time.Now()
 	totalSpans := 0
 	totalMetrics := 0
+	totalLogs := 0
 
 	// 14 days history: from 14 days ago down to today (day 0)
 	for day := 14; day >= 0; day-- {
@@ -104,8 +108,9 @@ func main() {
 				loadFactor = 30
 			}
 
-			// 1. Build and export traces batch
+			// 1. Build and export traces & logs batch
 			traces := ptrace.NewTraces()
+			logs := plog.NewLogs()
 			for _, svc := range allServices {
 				rs := traces.ResourceSpans().AppendEmpty()
 				rs.Resource().Attributes().PutStr("service.name", svc.Name)
@@ -114,6 +119,14 @@ func main() {
 				ss := rs.ScopeSpans().AppendEmpty()
 				ss.Scope().SetName("rta.telemetry.pipeline")
 				ss.Scope().SetVersion("2.0.0")
+
+				rl := logs.ResourceLogs().AppendEmpty()
+				rl.Resource().Attributes().PutStr("service.name", svc.Name)
+				rl.Resource().Attributes().PutStr("deployment.environment", "production")
+
+				sl := rl.ScopeLogs().AppendEmpty()
+				sl.Scope().SetName("rta.telemetry.logger")
+				sl.Scope().SetVersion("2.0.0")
 
 				for i := 0; i < loadFactor; i++ {
 					traceID := randomTraceID()
@@ -173,6 +186,40 @@ func main() {
 						span.Status().SetCode(ptrace.StatusCodeOk)
 					}
 
+					// Correlated Log Record:
+					lr := sl.LogRecords().AppendEmpty()
+					lr.SetTimestamp(pcommon.NewTimestampFromTime(spanStart))
+					lr.SetObservedTimestamp(pcommon.NewTimestampFromTime(spanStart))
+					lr.SetTraceID(traceID)
+					lr.SetSpanID(rootSpanID)
+					lr.Attributes().PutStr("http.route", fmt.Sprintf("/api/v1/%s", svc.Name))
+					lr.Attributes().PutStr("http.method", "POST")
+					lr.Attributes().PutInt("http.status_code", httpStatus)
+
+					if isError {
+						lr.SetSeverityNumber(plog.SeverityNumberError)
+						lr.SetSeverityText("ERROR")
+						m := lr.Body().SetEmptyMap()
+						m.PutStr("error_message", errorMsg)
+						m.PutStr("service", svc.Name)
+						m.PutDouble("latency_sec", math.Round((float64(durationNano)/1e9)*100)/100)
+						m.PutInt("http_status", httpStatus)
+
+						// Extra Warn log during incident
+						lrWarn := sl.LogRecords().AppendEmpty()
+						lrWarn.SetTimestamp(pcommon.NewTimestampFromTime(spanStart.Add(500 * time.Millisecond)))
+						lrWarn.SetObservedTimestamp(pcommon.NewTimestampFromTime(spanStart.Add(500 * time.Millisecond)))
+						lrWarn.SetTraceID(traceID)
+						lrWarn.SetSpanID(rootSpanID)
+						lrWarn.SetSeverityNumber(plog.SeverityNumberWarn)
+						lrWarn.SetSeverityText("WARN")
+						lrWarn.Body().SetStr(fmt.Sprintf("Degraded downstream latency detected for %s (took >500ms)", svc.Name))
+					} else {
+						lr.SetSeverityNumber(plog.SeverityNumberInfo)
+						lr.SetSeverityText("INFO")
+						lr.Body().SetStr(fmt.Sprintf("HTTP POST /api/v1/%s completed with %d in %.2fms", svc.Name, httpStatus, float64(durationNano)/1e6))
+					}
+
 					// Add child span for multi-tier tracing
 					childSpan := ss.Spans().AppendEmpty()
 					childSpan.SetTraceID(traceID)
@@ -199,6 +246,12 @@ func main() {
 				log.Printf("Warning: trace export failed: %v", err)
 			}
 			totalSpans += traces.SpanCount()
+
+			logReq := plogotlp.NewExportRequestFromLogs(logs)
+			if _, err := logClient.Export(ctx, logReq); err != nil {
+				log.Printf("Warning: log export failed: %v", err)
+			}
+			totalLogs += logs.LogRecordCount()
 
 			// 2. Build and export metrics batch
 			metrics := pmetric.NewMetrics()
@@ -291,6 +344,6 @@ func main() {
 	}
 
 	fmt.Printf("=== Finished Ingestion ===\n")
-	fmt.Printf("Successfully generated %d spans and %d metric points across 14 days and 8 microservices!\n", totalSpans, totalMetrics)
+	fmt.Printf("Successfully generated %d spans, %d metric points, and %d log records across 14 days and 8 microservices!\n", totalSpans, totalMetrics, totalLogs)
 }
 

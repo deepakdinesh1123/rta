@@ -3,6 +3,7 @@ import {
   Server,
   Network,
   BarChart3,
+  FileText,
   LayoutDashboard,
   Terminal,
   Sliders,
@@ -12,7 +13,7 @@ import {
   Activity,
 } from 'lucide-react';
 
-export type NavTab = 'services' | 'traces' | 'metrics' | 'dashboards' | 'sql' | 'builder';
+export type NavTab = 'services' | 'traces' | 'metrics' | 'logs' | 'dashboards' | 'sql' | 'builder';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -47,6 +48,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Metrics',
       description: 'Time series explorer',
       icon: BarChart3,
+    },
+    {
+      id: 'logs' as NavTab,
+      label: 'Logs',
+      description: 'Structured event stream',
+      icon: FileText,
     },
     {
       id: 'dashboards' as NavTab,

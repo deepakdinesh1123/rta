@@ -52,13 +52,16 @@ export function buildTimeWhereClause(
 }
 
 export const queries = {
-  // Discover distinct services across traces and metrics
+  // Discover distinct services across traces, metrics, and logs
   fetchServices: (bucket = 'rta-telemetry') => `
     SELECT DISTINCT service_name 
     FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
     UNION
     SELECT DISTINCT service_name 
     FROM read_parquet('s3://${bucket}/metrics/**/*.parquet')
+    UNION
+    SELECT DISTINCT service_name 
+    FROM read_parquet('s3://${bucket}/logs/**/*.parquet')
     ORDER BY service_name ASC;
   `,
 
@@ -376,6 +379,85 @@ export const queries = {
       GROUP BY 1, 2
       ORDER BY timestamp_ms ASC
       LIMIT 1000;
+    `;
+  },
+
+  // Fetch log records with multi-dimensional filtering
+  fetchLogSummaries: (
+    filters: { service?: string; severity?: string; search?: string; traceId?: string; limit?: number } = {},
+    timeFilter?: TimeRangeFilter,
+    bucket = 'rta-telemetry'
+  ) => {
+    const whereClauses = ["1=1"];
+
+    if (filters.service && filters.service !== 'ALL') {
+      whereClauses.push(`service_name = '${filters.service}'`);
+    }
+
+    if (filters.severity && filters.severity !== 'ALL') {
+      whereClauses.push(`severity_text = '${filters.severity}'`);
+    }
+
+    if (filters.traceId && filters.traceId.trim()) {
+      whereClauses.push(`trace_id = '${filters.traceId.trim()}'`);
+    }
+
+    if (filters.search && filters.search.trim()) {
+      const q = filters.search.trim().replace(/'/g, "''");
+      whereClauses.push(`(body_string ILIKE '%${q}%' OR service_name ILIKE '%${q}%' OR trace_id ILIKE '%${q}%')`);
+    }
+
+    const timeClause = buildTimeWhereClause(timeFilter, 'timestamp_unix_nano');
+    if (timeClause) {
+      whereClauses.push(timeClause);
+    }
+
+    const limit = filters.limit || 200;
+
+    return `
+      SELECT 
+        timestamp_unix_nano,
+        strftime(to_timestamp(timestamp_unix_nano / 1000000000.0)::TIMESTAMP, '%Y-%m-%d %H:%M:%S') AS formatted_time,
+        severity_number,
+        severity_text,
+        service_name,
+        body_string,
+        body_json,
+        trace_id,
+        span_id,
+        log_attributes_json,
+        resource_attributes_json
+      FROM read_parquet('s3://${bucket}/logs/**/*.parquet')
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY timestamp_unix_nano DESC
+      LIMIT ${limit};
+    `;
+  },
+
+  // Fetch severity breakdown counts for logs
+  fetchLogSeverityDistribution: (
+    service = 'ALL',
+    timeFilter?: TimeRangeFilter,
+    bucket = 'rta-telemetry'
+  ) => {
+    const whereClauses: string[] = [];
+    if (service && service !== 'ALL') {
+      whereClauses.push(`service_name = '${service}'`);
+    }
+    const timeClause = buildTimeWhereClause(timeFilter, 'timestamp_unix_nano');
+    if (timeClause) {
+      whereClauses.push(timeClause);
+    }
+    const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+    return `
+      SELECT 
+        severity_text,
+        count(*) AS count
+      FROM read_parquet('s3://${bucket}/logs/**/*.parquet')
+      ${whereStr}
+      GROUP BY severity_text
+      ORDER BY count DESC;
     `;
   },
 };

@@ -201,6 +201,9 @@ devenv tasks run verify:traces
 # Validate local metrics output
 devenv tasks run verify:metrics
 
+# Validate local logs output
+devenv tasks run verify:logs
+
 # Validate all output Parquet files locally
 devenv tasks run verify:all
 
@@ -209,6 +212,9 @@ devenv tasks run verify:s3:traces
 
 # Validate S3-stored metrics via SeaweedFS over HTTP Range Requests
 devenv tasks run verify:s3:metrics
+
+# Validate S3-stored logs via SeaweedFS over HTTP Range Requests
+devenv tasks run verify:s3:logs
 ```
 
 ### 6. Documentation Server
@@ -232,7 +238,7 @@ devenv up
 | **1** | **Minimal Exporter Skeleton** | Custom exporter skeleton for traces & metrics, Collector builder manifest, test sink. | **COMPLETED** |
 | **2** | **Parquet Engine, Schemas & S3 Storage** | Arrow Go v18 integration for traces & metrics, atomic Parquet writer with fsync, S3 storage uploader (SeaweedFS/AWS S3), DuckDB S3 verification. | **COMPLETED** |
 | **3** | **Web Dashboard** | DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, traces waterfall and metric time-series visualizations. | **COMPLETED** |
-| **4** | **Logs Signal & Storage** | OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | Pending |
+| **4** | **Logs Signal & Storage** | OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | **COMPLETED** |
 | **5** | **Durable Spool & WAL Protocol** | Append-only spool, fsync boundary, rotation worker, startup crash recovery and tail repair. | Pending |
 | **6** | **End-to-End Benchmarks & Compaction** | Real-world benchmark harness (OTLP -> WAL -> Parquet -> S3 -> DuckDB), small-file compactor. | Pending |
 | **7** | **DuckLake Catalog & Lakehouse Architecture** | DuckLake metadata catalog (DuckDB/PostgreSQL), ACID commit transactions, sub-10ms partition pruning without S3 object listing, and hybrid server/browser query coordination. | Future |

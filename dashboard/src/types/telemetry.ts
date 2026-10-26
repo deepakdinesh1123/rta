@@ -60,3 +60,18 @@ export interface SpanDetailNode {
   children: SpanDetailNode[];
 }
 
+export interface LogRecordRow {
+  timestamp_unix_nano: bigint | number;
+  formatted_time: string;
+  severity_number: number;
+  severity_text: string;
+  service_name: string;
+  body_string: string;
+  body_json: string | null;
+  trace_id: string | null;
+  span_id: string | null;
+  log_attributes_json: string;
+  resource_attributes_json: string;
+}
+
+

@@ -28,6 +28,7 @@ func NewFactory() exporter.Factory {
 		createDefaultConfig,
 		exporter.WithTraces(createTracesExporter, component.StabilityLevelAlpha),
 		exporter.WithMetrics(createMetricsExporter, component.StabilityLevelAlpha),
+		exporter.WithLogs(createLogsExporter, component.StabilityLevelAlpha),
 	)
 }
 
@@ -90,6 +91,31 @@ func createMetricsExporter(
 		set,
 		cfg,
 		exp.ConsumeMetrics,
+		exporterhelper.WithStart(exp.Start),
+		exporterhelper.WithShutdown(exp.Shutdown),
+		exporterhelper.WithTimeout(pCfg.TimeoutSettings),
+		exporterhelper.WithRetry(pCfg.RetrySettings),
+		exporterhelper.WithQueue(pCfg.QueueSettings),
+	)
+}
+
+func createLogsExporter(
+	ctx context.Context,
+	set exporter.Settings,
+	cfg component.Config,
+) (exporter.Logs, error) {
+	pCfg, ok := cfg.(*Config)
+	if !ok {
+		return nil, errors.New("invalid configuration")
+	}
+
+	exp := newParquetExporter(pCfg, set)
+
+	return exporterhelper.NewLogs(
+		ctx,
+		set,
+		cfg,
+		exp.ConsumeLogs,
 		exporterhelper.WithStart(exp.Start),
 		exporterhelper.WithShutdown(exp.Shutdown),
 		exporterhelper.WithTimeout(pCfg.TimeoutSettings),

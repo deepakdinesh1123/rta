@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/exporter/exportertest"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.uber.org/zap"
@@ -67,6 +68,24 @@ func generateTestMetrics(numPoints int) pmetric.Metrics {
 	return md
 }
 
+func generateTestLogs(numLogs int) plog.Logs {
+	ld := plog.NewLogs()
+	rl := ld.ResourceLogs().AppendEmpty()
+	rl.Resource().Attributes().PutStr("service.name", "test-service")
+	sl := rl.ScopeLogs().AppendEmpty()
+	sl.Scope().SetName("test-scope")
+
+	for i := 0; i < numLogs; i++ {
+		lr := sl.LogRecords().AppendEmpty()
+		lr.SetTimestamp(pcommon.NewTimestampFromTime(time.Now()))
+		lr.SetSeverityNumber(plog.SeverityNumberInfo)
+		lr.SetSeverityText("INFO")
+		lr.Body().SetStr("Test log message")
+		lr.Attributes().PutInt("log.index", int64(i))
+	}
+	return ld
+}
+
 func TestParquetExporter_Traces(t *testing.T) {
 	cfg := createTestConfig(t)
 	set := exportertest.NewNopSettings(componentType)
@@ -119,6 +138,34 @@ func TestParquetExporter_Metrics(t *testing.T) {
 	moreMetrics := generateTestMetrics(20)
 	require.NoError(t, exp.ConsumeMetrics(ctx, moreMetrics))
 	assert.Equal(t, int64(50), exp.metricCount)
+
+	require.NoError(t, exp.Shutdown(ctx))
+}
+
+func TestParquetExporter_Logs(t *testing.T) {
+	cfg := createTestConfig(t)
+	set := exportertest.NewNopSettings(componentType)
+	set.Logger = zap.NewNop()
+
+	exp := newParquetExporter(cfg, set)
+
+	ctx := context.Background()
+	require.NoError(t, exp.Start(ctx, nil))
+
+	// Test empty logs batch
+	emptyLogs := plog.NewLogs()
+	require.NoError(t, exp.ConsumeLogs(ctx, emptyLogs))
+	assert.Equal(t, int64(0), exp.logCount)
+
+	// Test non-empty logs batch
+	logs := generateTestLogs(20)
+	require.NoError(t, exp.ConsumeLogs(ctx, logs))
+	assert.Equal(t, int64(20), exp.logCount)
+
+	// Consume more logs
+	moreLogs := generateTestLogs(15)
+	require.NoError(t, exp.ConsumeLogs(ctx, moreLogs))
+	assert.Equal(t, int64(35), exp.logCount)
 
 	require.NoError(t, exp.Shutdown(ctx))
 }

@@ -23,6 +23,7 @@ interface TracesExplorerProps {
   bucket: string;
   timeFilter?: TimeRangeFilter;
   refreshTrigger: number;
+  onNavigateToLogs?: (traceId: string) => void;
 }
 
 export const TracesExplorer: React.FC<TracesExplorerProps> = ({
@@ -30,6 +31,7 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
   bucket,
   timeFilter,
   refreshTrigger,
+  onNavigateToLogs,
 }) => {
   const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [latencyData, setLatencyData] = useState<any[]>([]);
@@ -276,6 +278,7 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
         <SpanDrawer
           span={selectedSpan}
           onClose={() => setSelectedSpan(null)}
+          onNavigateToLogs={onNavigateToLogs}
         />
       )}
     </div>

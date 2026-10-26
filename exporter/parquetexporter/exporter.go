@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/exporter"
+	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.uber.org/zap"
@@ -24,6 +25,7 @@ type parquetExporter struct {
 
 	spanCount   int64
 	metricCount int64
+	logCount    int64
 }
 
 func newParquetExporter(cfg *Config, set exporter.Settings) *parquetExporter {
@@ -61,6 +63,7 @@ func (e *parquetExporter) Shutdown(ctx context.Context) error {
 	e.logger.Info("Shutting down parquet exporter",
 		zap.Int64("total_spans_received", atomic.LoadInt64(&e.spanCount)),
 		zap.Int64("total_metrics_received", atomic.LoadInt64(&e.metricCount)),
+		zap.Int64("total_logs_received", atomic.LoadInt64(&e.logCount)),
 	)
 	return nil
 }
@@ -126,6 +129,39 @@ func (e *parquetExporter) ConsumeMetrics(ctx context.Context, md pmetric.Metrics
 	e.logger.Info("Exported metrics batch to parquet",
 		zap.Int("data_points_in_batch", metricCount),
 		zap.Int64("cumulative_data_points", total),
+		zap.String("path", path),
+	)
+	return nil
+}
+
+func (e *parquetExporter) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
+	logCount := ld.LogRecordCount()
+	if logCount == 0 {
+		return nil
+	}
+
+	batch, err := LogsToRecordBatch(e.alloc, ld)
+	if err != nil {
+		return fmt.Errorf("failed to convert logs to arrow batch: %w", err)
+	}
+	defer batch.Release()
+
+	filename := fmt.Sprintf("logs-%d-%s.parquet", time.Now().UnixNano(), uuid.New().String()[:8])
+	path, err := e.writer.WriteAtomic("logs", filename, batch)
+	if err != nil {
+		return fmt.Errorf("failed to write logs parquet: %w", err)
+	}
+
+	if e.uploader != nil {
+		if _, err := e.uploader.UploadFile(ctx, path, "logs"); err != nil {
+			e.logger.Error("Failed to upload logs to S3", zap.Error(err), zap.String("path", path))
+		}
+	}
+
+	total := atomic.AddInt64(&e.logCount, int64(logCount))
+	e.logger.Info("Exported logs batch to parquet",
+		zap.Int("logs_in_batch", logCount),
+		zap.Int64("cumulative_logs", total),
 		zap.String("path", path),
 	)
 	return nil

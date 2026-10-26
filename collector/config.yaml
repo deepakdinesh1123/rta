@@ -45,6 +45,10 @@ service:
       receivers: [otlp]
       processors: [batch]
       exporters: [parquet]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [parquet]
   telemetry:
     logs:
       level: info

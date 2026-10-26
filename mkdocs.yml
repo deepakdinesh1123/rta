@@ -57,11 +57,13 @@ nav:
       - 06. Future Phases Architecture: design/06-future-phases.md
       - 07. Metrics Schema & Arrow Mapping: design/07-metrics-schema-and-arrow-mapping.md
       - 08. Web Dashboard Architecture: design/08-web-dashboard-architecture.md
+      - 09. Logs Schema & Arrow Mapping: design/09-logs-schema-and-arrow-mapping.md
   - Technical Specifications:
       - Tech Stack & Compatibility: tech/tech-stack-and-compatibility.md
       - Spool / WAL Binary Format: tech/spool-wal-format-spec.md
       - Trace Parquet Schema & DuckDB: tech/parquet-schema-spec.md
       - Metrics Parquet Schema & DuckDB: tech/metrics-parquet-schema-spec.md
+      - Logs Parquet Schema & DuckDB: tech/logs-parquet-schema-spec.md
       - Configuration Specification: tech/configuration-spec.md
       - Testing & Benchmarking Guide: tech/testing-and-benchmarking-guide.md
       - Dashboard Technical Specification: tech/dashboard-tech-spec.md

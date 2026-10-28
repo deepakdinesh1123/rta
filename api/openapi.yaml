@@ -1,0 +1,484 @@
+openapi: 3.1.0
+info:
+  title: RTA Backend API
+  description: |
+    High-performance, minimal observability backend service for RTA (Real-Time Analytics).
+    Provides contract-first authenticated streaming storage proxy for browser DuckDB-Wasm,
+    metadata discovery, and OpenObserve-style direct in-process OTLP HTTP ingestion.
+    Pre-signed URLs are explicitly disallowed for security.
+  version: 1.0.0
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0.html
+
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local development server
+  - url: /
+    description: Current host deployment
+
+paths:
+  # ==========================================
+  # Health & Readiness
+  # ==========================================
+  /api/v1/health:
+    get:
+      summary: Service Health Check
+      description: Returns service status, uptime, version, and memory statistics.
+      operationId: getHealth
+      tags:
+        - System
+      responses:
+        '200':
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/ready:
+    get:
+      summary: Service Readiness Probe
+      description: |
+        Verifies core operational dependencies required to serve requests, primarily S3 object store connectivity
+        and local disk spool writeability. Query and ingestion planes are decoupled so storage hiccups do not cascade.
+      operationId: getReadiness
+      tags:
+        - System
+      responses:
+        '200':
+          description: Service is ready to serve traffic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+        '503':
+          description: Core dependencies (e.g. S3 storage) are unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+
+  # ==========================================
+  # Metadata & Service Discovery
+  # ==========================================
+  /api/v1/services:
+    get:
+      summary: List Monitored Services
+      description: Discovers all active microservices across traces, metrics, and logs partitions.
+      operationId: getServices
+      tags:
+        - Metadata
+      responses:
+        '200':
+          description: List of discovered service names.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServicesResponse'
+
+  # ==========================================
+  # Manifest & Storage Proxy (Direct Streaming)
+  # ==========================================
+  /api/v1/query/manifest:
+    post:
+      summary: Query Parquet File Manifest with Proxy URLs
+      description: |
+        Resolves the exact subset of Parquet files covering the queried signals, time window,
+        and service filters. Returns backend storage proxy URLs (pointing to
+        `/api/v1/storage/{path}`) with HTTP byte-range read support for browser DuckDB-Wasm.
+        Pre-signed direct S3 URLs are disallowed for security.
+      operationId: getQueryManifest
+      tags:
+        - Manifest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManifestRequest'
+      responses:
+        '200':
+          description: Manifest generated successfully with proxy URLs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManifestResponse'
+        '400':
+          description: Invalid request parameters or malformed time filter.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/storage/{path}:
+    get:
+      summary: Streaming Byte-Range Storage Proxy
+      description: |
+        Proxies byte-range requests directly from private S3 storage to DuckDB-Wasm in the browser.
+        Supports standard HTTP Range headers (`Range: bytes=X-Y`) and returns 206 Partial Content.
+        Caches immutable Parquet file footers in-memory for accelerated query performance.
+      operationId: getStorageObject
+      tags:
+        - Storage
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: Relative path of the Parquet file in storage (e.g. `traces/traces-0192e4ab.parquet`).
+          schema:
+            type: string
+        - name: Range
+          in: header
+          required: false
+          description: HTTP byte range header (e.g. `bytes=0-1023` or `bytes=1024-`).
+          schema:
+            type: string
+            example: 'bytes=0-4095'
+      responses:
+        '200':
+          description: Full object content.
+          headers:
+            Accept-Ranges:
+              schema:
+                type: string
+                example: bytes
+            Content-Type:
+              schema:
+                type: string
+                example: application/vnd.apache.parquet
+            Content-Length:
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/vnd.apache.parquet:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial content satisfying the HTTP Range request.
+          headers:
+            Accept-Ranges:
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              schema:
+                type: string
+                example: 'bytes 0-4095/2097152'
+            Content-Length:
+              schema:
+                type: integer
+                format: int64
+                example: 4096
+            Content-Type:
+              schema:
+                type: string
+                example: application/vnd.apache.parquet
+          content:
+            application/vnd.apache.parquet:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Requested Parquet file not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '416':
+          description: Range Not Satisfiable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Requested Parquet file not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '416':
+          description: Range Not Satisfiable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ==========================================
+  # Direct OTLP Ingestion (OpenObserve Style)
+  # ==========================================
+  /v1/traces:
+    post:
+      summary: OTLP/HTTP Traces Ingestion
+      description: |
+        Standard OpenTelemetry OTLP/HTTP traces receiver endpoint.
+        Accepts Protobuf (`application/x-protobuf`) or JSON (`application/json`).
+        Commits incoming batches directly to the durable storage pipeline in-process.
+      operationId: ingestTraces
+      tags:
+        - Ingestion
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              type: object
+              description: OpenTelemetry JSON traces payload
+      responses:
+        '200':
+          description: Traces acknowledged and committed to durable storage.
+        '400':
+          description: Malformed OTLP payload.
+        '429':
+          description: Ingestion backpressure triggered.
+        '500':
+          description: Internal ingestion failure.
+
+  /v1/metrics:
+    post:
+      summary: OTLP/HTTP Metrics Ingestion
+      description: Standard OpenTelemetry OTLP/HTTP metrics receiver endpoint.
+      operationId: ingestMetrics
+      tags:
+        - Ingestion
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              type: object
+              description: OpenTelemetry JSON metrics payload
+      responses:
+        '200':
+          description: Metrics acknowledged and committed to durable storage.
+        '400':
+          description: Malformed OTLP payload.
+        '429':
+          description: Ingestion backpressure triggered.
+        '500':
+          description: Internal ingestion failure.
+
+  /v1/logs:
+    post:
+      summary: OTLP/HTTP Logs Ingestion
+      description: Standard OpenTelemetry OTLP/HTTP logs receiver endpoint.
+      operationId: ingestLogs
+      tags:
+        - Ingestion
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              type: object
+              description: OpenTelemetry JSON logs payload
+      responses:
+        '200':
+          description: Logs acknowledged and committed to durable storage.
+        '400':
+          description: Malformed OTLP payload.
+        '429':
+          description: Ingestion backpressure triggered.
+        '500':
+          description: Internal ingestion failure.
+
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - version
+        - uptime_seconds
+      properties:
+        status:
+          type: string
+          example: ok
+        version:
+          type: string
+          example: 0.5.0
+        uptime_seconds:
+          type: integer
+          example: 86400
+        goroutines:
+          type: integer
+          example: 42
+        memory_alloc_mb:
+          type: number
+          format: float
+          example: 18.5
+
+    ReadyResponse:
+      type: object
+      required:
+        - status
+        - checks
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+          example: ready
+        checks:
+          type: object
+          additionalProperties:
+            type: boolean
+          example:
+            s3_storage: true
+            spool_storage: true
+
+    ServicesResponse:
+      type: object
+      required:
+        - services
+      properties:
+        services:
+          type: array
+          items:
+            type: string
+          example:
+            - frontend-web
+            - auth-service
+            - checkout-service
+            - payment-gateway
+
+    ManifestRequest:
+      type: object
+      required:
+        - signals
+      properties:
+        signals:
+          type: array
+          description: Telemetry signals requested.
+          items:
+            type: string
+            enum: [traces, metrics, logs]
+          example: [traces, logs]
+        services:
+          type: array
+          description: Optional list of services to filter files by.
+          items:
+            type: string
+          example: [auth-service, checkout-service]
+        start_time:
+          type: string
+          format: date-time
+          description: Start of queried time window (UTC).
+          example: '2026-10-21T12:00:00Z'
+        end_time:
+          type: string
+          format: date-time
+          description: End of queried time window (UTC).
+          example: '2026-10-21T16:00:00Z'
+        time_preset:
+          type: string
+          description: Relative time preset if start_time/end_time not specified.
+          enum: [15m, 1h, 2h, 6h, 24h, 7d, 14d, all]
+          example: 2h
+        max_files:
+          type: integer
+          description: Maximum number of Parquet files to return per signal.
+          default: 100
+          maximum: 1000
+          example: 50
+
+    ManifestResponse:
+      type: object
+      required:
+        - files
+        - total_files
+        - total_bytes
+      properties:
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParquetFileMeta'
+        total_files:
+          type: integer
+          example: 12
+        total_bytes:
+          type: integer
+          format: int64
+          example: 14680064
+        query_window:
+          type: object
+          properties:
+            start_time:
+              type: string
+              format: date-time
+              example: '2026-10-21T12:00:00Z'
+            end_time:
+              type: string
+              format: date-time
+              example: '2026-10-21T16:00:00Z'
+
+    ParquetFileMeta:
+      type: object
+      required:
+        - file_id
+        - signal
+        - key
+        - proxy_url
+        - size_bytes
+      properties:
+        file_id:
+          type: string
+          example: traces-1792989286473179587-f25d4247
+        signal:
+          type: string
+          enum: [traces, metrics, logs]
+          example: traces
+        key:
+          type: string
+          example: traces/traces-1792989286473179587-f25d4247.parquet
+        proxy_url:
+          type: string
+          description: Relative or absolute authenticated backend storage proxy URL with HTTP Range support.
+          example: '/api/v1/storage/traces/traces-1792989286473179587-f25d4247.parquet'
+        size_bytes:
+          type: integer
+          format: int64
+          example: 2097152
+        record_count:
+          type: integer
+          format: int64
+          description: Estimated or exact record count in Parquet metadata.
+          example: 8400
+        min_time:
+          type: string
+          format: date-time
+          example: '2026-10-21T12:00:00Z'
+        max_time:
+          type: string
+          format: date-time
+          example: '2026-10-21T12:15:00Z'
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+          example: bad_request
+        message:
+          type: string
+          example: Invalid time range filter
+        details:
+          type: object
+          additionalProperties: true
+

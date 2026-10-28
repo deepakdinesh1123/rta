@@ -180,7 +180,11 @@ export const queries = {
     }
 
     if (filters.statusCode && filters.statusCode !== 'ALL') {
-      whereClauses.push(`status_code = '${filters.statusCode}'`);
+      if (filters.statusCode === 'ERROR') {
+        whereClauses.push(`status_code = 'ERROR'`);
+      } else if (filters.statusCode === 'OK') {
+        whereClauses.push(`status_code != 'ERROR'`);
+      }
     }
 
     if (filters.search && filters.search.trim()) {

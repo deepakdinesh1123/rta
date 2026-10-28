@@ -56,7 +56,7 @@ s3://<bucket>/metrics/year=YYYY/month=MM/day=DD/hour=HH/{file_id}.parquet
 
 ---
 
-## Phase 3: File Manifest & DuckDB-Wasm Browser Queries (In Progress)
+## Phase 3: Web Dashboard & DuckDB-Wasm Browser Queries — COMPLETED
 
 DuckDB-Wasm runs directly in the end-user's browser, executing high-speed vector queries against Parquet files hosted on object storage without requiring an intermediate database cluster.
 
@@ -87,7 +87,7 @@ sequenceDiagram
 
 ---
 
-## Phase 4: Logs Signal & Parquet Storage
+## Phase 4: Logs Signal & Parquet Storage — COMPLETED
 
 While traces and metrics were implemented in Phases 1 and 2, **Phase 4** extends the pipeline to ingest OpenTelemetry log telemetry (`plog.Logs`).
 
@@ -108,7 +108,20 @@ flowchart LR
 
 ---
 
-## Phase 5: Durable Spool & WAL Protocol
+## Phase 5: Minimal Go Backend Service & Authenticated Storage Proxy
+
+In enterprise cloud deployments, S3 buckets storing telemetry are strictly private. Direct public access and pre-signed URLs are **explicitly disallowed due to security risks** (query-string signature leakage in proxy/browser logs, lack of instant session revocation, and required public S3 CORS). **Phase 5** introduces an ultra-minimal Go backend built on `go-chi/chi/v5` that serves as:
+1. **Authenticated Streaming Storage Proxy**: Directly proxies HTTP Range requests (`Range: bytes=X-Y`) from private S3 to browser DuckDB-Wasm, authenticating every chunk via standard Bearer tokens or `HttpOnly` session cookies.
+2. **In-Memory Parquet Footer Cache**: Caches immutable file metadata in Go memory, eliminating S3 round trips and accelerating repeated user queries (< 0.5ms footer latency).
+3. **Partition-Pruned Manifest Provider**: Resolves the exact subset of Parquet keys covering the queried time window and returns backend proxy endpoints (`/api/v1/storage/{path}`).
+4. **OpenObserve-Style Direct OTLP Ingestion Engine**: Exposes standard `/v1/traces`, `/v1/metrics`, and `/v1/logs` HTTP ingestion receivers supporting both Protobuf and JSON payloads, committing directly to Parquet and S3 in-process.
+5. **OpenAPI 3.1 Spec-First API**: Statically defined in `api/openapi.yaml`, enabling automated client SDK generation for the web dashboard.
+
+See detailed architecture in [10. Backend Service & Authenticated Storage Proxy](10-backend-service-and-storage-proxy.md) and canonical contract in `api/openapi.yaml`.
+
+---
+
+## Phase 6: Durable Spool & WAL Protocol
 
 Before data is written to Parquet, an exporter-owned append-only write-ahead log (WAL) provides crash-resilient durability.
 
@@ -130,7 +143,7 @@ flowchart TD
 
 ---
 
-## Phase 6: Restart-Safe Compaction & Benchmarks
+## Phase 7: Restart-Safe Compaction & Benchmarks
 
 Small, frequent flushes (e.g. 15-second intervals) generate small Parquet files that degrade analytical scan speeds over days or months. The compactor merges multiple small files into optimal analytical files (e.g. 128MB to 256MB) across traces, metrics, and logs.
 
@@ -138,7 +151,7 @@ Small, frequent flushes (e.g. 15-second intervals) generate small Parquet files 
 flowchart TD
     Scan["Compactor Scanner\nFinds files < 32MB in partition"] --> Read["Read Source Parquet Files"]
     Read --> Merge["Merge Arrow RecordBatches (Sorted by start_time)"]
-    Merge --> WriteNew["Write Merged .tmp.parquet"]
+    WriteNew["Write Merged .tmp.parquet"]
     WriteNew --> Sync["file.Sync() + Atomic Rename to merged_{id}.parquet"]
     Sync --> UpdateManifest["Update Manifest (Add new, Remove old)"]
     UpdateManifest --> RetireSource["Delete or Archive Source Files"]
@@ -151,33 +164,130 @@ flowchart TD
 
 ---
 
-## Phase 7: DuckLake Catalog & Lakehouse Architecture
+## Phase 8: DuckLake Catalog, Enterprise Auth (SSO / OAuth2) & AI Agent Access Control
 
-For large-scale, multi-tenant, or long-retention deployments (exceeding tens of thousands of Parquet files), querying raw S3 globs directly causes high S3 `ListObjectsV2` API latencies. **DuckLake** introduces a relational metadata catalog layer (backed by DuckDB, SQLite, or PostgreSQL) to manage Parquet files as a unified, ACID-compliant lakehouse.
+The final milestone elevates RTA into an enterprise-grade observability lakehouse with centralized relational catalog management, enterprise identity federation, and first-class programmatic access for autonomous AI agents:
 
 ```mermaid
 flowchart TD
-    Collector["RTA Exporter / Collector"] -->|1. Write Parquet| S3Storage["S3-Compatible Storage\n(Immutable .parquet files)"]
-    Collector -->|2. Register File & Column Stats| DuckLakeCatalog["DuckLake SQL Catalog\n(PostgreSQL / DuckDB / SQLite)"]
-    
-    subgraph QueryExecution["Dual-Engine Query Execution"]
-        ServerDuckDB["Server-Side DuckDB Service"] -->|Fast Metadata Scan (1ms)| DuckLakeCatalog
-        ServerDuckDB -->|Pruned S3 Range Reads| S3Storage
-        ServerDuckDB -->|Arrow IPC Stream| BrowserWasm["Browser DuckDB-Wasm\n(60 FPS UI Interactivity)"]
+    subgraph Ingress["Clients & Identities"]
+        Browser["Human Engineers\n(Web Dashboard via SSO / OAuth2)"]
+        Agent["Autonomous AI Agents\n(API Keys / Machine-to-Machine)"]
+        Collector["OTel Collector Exporters\n(OTLP Streaming Pipeline)"]
+    end
+
+    subgraph Security["RTA Backend & Auth Gateway"]
+        AuthGW["Chi Security Middleware\n(SSO OIDC / Agent Key Verification)"]
+        StorageProxy["Authenticated Storage Proxy\n(Byte-Range Streaming + Footer Cache)"]
+    end
+
+    subgraph StorageLake["DuckLake Storage & Catalog"]
+        DuckLakeCatalog["DuckLake Relational Catalog\n(PostgreSQL / DuckDB Metadata & Stats)"]
+        S3Storage["Private S3 Storage\n(Zero Public Ingress / Immutable Parquet)"]
+    end
+
+    Browser --> AuthGW
+    Agent --> AuthGW
+    Collector --> StorageProxy
+    AuthGW --> StorageProxy
+    StorageProxy --> DuckLakeCatalog
+    StorageProxy --> S3Storage
+```
+
+### Core Architecture & Capabilities:
+
+1. **Enterprise Identity Federation (SSO & OAuth2 / OIDC)**:
+   - Integrates with enterprise Identity Providers (Okta, Keycloak, Auth0, Google Workspace, Microsoft Entra ID).
+   - Validates signed JWTs against public JWKS endpoints.
+   - Maps enterprise user groups to RTA roles (`admin`, `operator`, `analyst`, `auditor`).
+
+2. **First-Class Programmatic Access for Autonomous AI Agents**:
+   - Automated AI agents (such as root-cause analysis assistants, performance analyzers, and incident auto-remediation bots) require reliable, secure programmatic data access without human interactive browser logins.
+   - Issues scoped, revocable **Agent API Keys** (`X-API-Key: rta_agent_<hex>`).
+   - Rate limiting, quota management, and tenant isolation strictly enforce boundaries across agent workloads.
+
+3. **Sub-10ms Partition Pruning with DuckLake Catalog**:
+   - Instead of scanning S3 directory trees with `read_parquet('s3://**/*.parquet')`, the query engine checks the DuckLake catalog in 1 millisecond.
+   - Column-level min/max statistics identify exact files covering the queried time window, bypassing S3 directory listing entirely.
+
+4. **ACID Transactions for Background Compaction**:
+   - Small files merged by the Phase 7 compactor are swapped into the catalog via atomic `BEGIN / COMMIT` transactions.
+   - Active dashboard queries never observe intermediate or duplicate state.
+
+5. **Hybrid Query Routing (Server DuckDB + Browser DuckDB-Wasm)**:
+   - Server-side DuckDB attaches the DuckLake catalog (`ATTACH 'ducklake:catalog'`) to execute heavy historical scans and cross-partition rollups near storage.
+   - Server streams resulting Arrow batches to browser DuckDB-Wasm, which powers instant (sub-5ms) client-side filtering, sorting, and trace waterfall exploration with zero network lag.
+
+6. **Time Travel & Auditing**:
+   - Supports historical snapshot queries (`AT SNAPSHOT '...'`) for post-mortem incident investigations and reproducible telemetry audits.
+
+---
+
+## Phase 9: Session Replay & Frontend Observability
+
+Beyond backend telemetry (traces, metrics, and server logs), modern digital experience monitoring requires capturing the user's actual client-side journey. **Phase 9** introduces **Session Replay & Frontend Observability**, enabling engineers to reproduce user-facing bugs, visual regressions, and frontend exceptions pixel-for-pixel:
+
+```mermaid
+flowchart TD
+    subgraph Client["Browser Client App"]
+        rrweb["rrweb Recorder\n(DOM Mutations, Clicks, Scrolls)"]
+        WebTracer["OTel Web SDK\n(Client Traces & Fetch Ingress)"]
+        rrweb -->|Chunk & Gzip| IngestPayload["Session Event Batches"]
+        WebTracer -.->|Correlate trace_id| IngestPayload
+    end
+
+    subgraph Backend["RTA Unified Backend"]
+        IngestAPI["POST /v1/sessions/events"]
+        IngestAPI --> IngestPayload
+        IngestPayload --> ArrowNorm["Arrow Normalization\n(sessions table)"]
+        ArrowNorm --> WAL[".spool WAL"]
+        WAL --> ParquetWriter["Atomic Parquet Writer\n(/output/sessions/*.parquet)"]
+        ParquetWriter --> S3["Private S3 Storage\n(sessions/year=YYYY/.../*.parquet)"]
+    end
+
+    subgraph Query["RTA Dashboard UI"]
+        StorageProxy["Storage Proxy\n(/api/v1/storage/sessions/...)"]
+        S3 --> StorageProxy
+        StorageProxy --> Player["rrweb-player Visualizer"]
+        Player <-->|Synchronized Scrubbing| Waterfall["Distributed Trace Waterfall"]
     end
 ```
 
 ### Core Architecture & Capabilities:
-1. **Sub-10ms Partition Pruning**:
-   - Instead of scanning S3 directory trees with `read_parquet('s3://**/*.parquet')`, the query engine checks the DuckLake catalog in 1 millisecond.
-   - Column-level min/max statistics identify exact files covering the queried time window, bypassing S3 directory listing entirely.
-2. **ACID Transactions for Background Compaction**:
-   - Small files merged by Phase 5 compactor are swapped into the catalog via atomic `BEGIN / COMMIT` transactions.
-   - Active dashboard queries never observe intermediate or duplicate state.
-3. **Hybrid Query Routing (Server DuckDB + Browser DuckDB-Wasm)**:
-   - Server-side DuckDB attaches the DuckLake catalog (`ATTACH 'ducklake:catalog'`) to execute heavy historical scans and cross-partition rollups near storage.
-   - Server streams resulting Arrow batches to browser DuckDB-Wasm, which powers instant (sub-5ms) client-side filtering, sorting, and trace waterfall exploration with zero network lag.
-4. **Time Travel & Auditing**:
-   - Supports historical snapshot queries (`AT SNAPSHOT '...'`) for post-mortem investigations and reproducible telemetry audits.
+
+1. **Lightweight Browser DOM Recording (`rrweb` Protocol)**:
+   - Adopts the standard open-source `rrweb` specification to record DOM mutations, mouse trajectories, clicks, input events, scroll offsets, and viewport resizes.
+   - **Client-Side Privacy & PII Masking**: Default automated redaction of sensitive input fields (passwords, emails, payment cards), support for `data-rr-mask` and `rr-block` DOM classes, and configurable sanitization regexes executed strictly on the client before transmission.
+   - Compressed client-side (gzip/deflate) and streamed in periodic chunks (e.g., every 5 seconds or upon page navigation) to `POST /v1/sessions/events`.
+
+2. **Columnar Parquet Storage for Session Recordings**:
+   - Session events are normalized into Arrow `RecordBatch` instances and stored as immutable Parquet files partitioned by time: `sessions/year=YYYY/month=MM/day=DD/hour=HH/*.parquet`.
+   - **Schema Definition**:
+     - `session_id` (`string`, dictionary encoded)
+     - `user_id` (`string`, optional identifier)
+     - `timestamp_unix_nano` (`timestamp[ns]`)
+     - `event_type` (`int8`: FullSnapshot, IncrementalSnapshot, Meta, MouseInteraction, Scroll, Resize, Custom)
+     - `chunk_index` (`int32`)
+     - `data_payload` (`binary`: compressed raw rrweb event payload)
+     - `page_url` (`string`, dictionary encoded)
+     - `viewport_width` (`int32`)
+     - `viewport_height` (`int32`)
+     - `trace_id` (`string`, correlation key linking to distributed traces)
+     - `has_errors` (`boolean`)
+     - `attributes_json` (`string`: browser, OS, device, geography, custom metadata)
+
+3. **Bi-Directional Full-Stack Correlation**:
+   - **Trace-to-Replay**: When inspecting an anomalous distributed trace (e.g. an HTTP 500 error or a 10s database stall), the RTA Trace Waterfall view displays a **"Watch Session Replay"** button that immediately loads the recording at the exact millisecond the request was initiated.
+   - **Replay-to-Trace**: While watching a session recording, the player timeline overlays network events. Clicking any failed or slow API call directly opens the corresponding backend trace waterfall and correlated server logs.
+
+4. **Integrated Dashboard Player with Multi-Track Timeline**:
+   - Embedded `rrweb-player` inside the React dashboard with playback controls (play, pause, 1x/2x/4x/8x speed, skip inactivity toggle).
+   - **Synchronized Multi-Track Timeline**:
+     - *Track 1*: Interactive DOM Replay Canvas.
+     - *Track 2*: Browser Console Logs (`console.error`, `console.warn`) and uncaught exceptions.
+     - *Track 3*: Client Network Waterfall (XHR, Fetch requests with latency and status code badges).
+     - *Track 4*: Correlated backend distributed trace spans.
+   - Zero-copy streaming via the backend storage proxy (`GET /api/v1/storage/sessions/...`), enabling DuckDB-Wasm to query session metadata and stream replay chunks on-demand without unbounded browser RAM consumption.
+
 
 

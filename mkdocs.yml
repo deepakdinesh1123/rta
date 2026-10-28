@@ -58,6 +58,7 @@ nav:
       - 07. Metrics Schema & Arrow Mapping: design/07-metrics-schema-and-arrow-mapping.md
       - 08. Web Dashboard Architecture: design/08-web-dashboard-architecture.md
       - 09. Logs Schema & Arrow Mapping: design/09-logs-schema-and-arrow-mapping.md
+      - 10. Backend Service & Authenticated Storage Proxy: design/10-backend-service-and-storage-proxy.md
   - Technical Specifications:
       - Tech Stack & Compatibility: tech/tech-stack-and-compatibility.md
       - Spool / WAL Binary Format: tech/spool-wal-format-spec.md

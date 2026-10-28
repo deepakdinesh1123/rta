@@ -95,11 +95,13 @@ devenv tasks run verify:s3:metrics
 | **0** | **Environment & Docs**: Hermetic Nix toolchain, specifications, MkDocs. | **COMPLETED** |
 | **1** | **Minimal Exporter Skeleton**: Collector component lifecycle, factory, and OCB distribution. | **COMPLETED** |
 | **2** | **Parquet Engine, Schemas & S3 Storage**: Arrow Go v18 schemas, atomic writer, S3 streaming, DuckDB S3 validation. | **COMPLETED** |
-| **3** | **Web Dashboard**: DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, trace waterfall and metric charts. | **IN PROGRESS** |
-| **4** | **Logs Signal & Storage**: OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | Pending |
-| **5** | **Durable Spool & WAL Protocol**: Append-only WAL, fsync boundary, rotation worker, startup crash recovery. | Pending |
-| **6** | **End-to-End Benchmarks & Compaction**: Real-world benchmark harness across traces, metrics, logs, and small-file compactor. | Pending |
-| **7** | **DuckLake Catalog & Lakehouse Architecture**: Relational metadata catalog, ACID commits, sub-10ms partition pruning. | Future |
+| **3** | **Web Dashboard**: DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, trace waterfall and metric charts. | **COMPLETED** |
+| **4** | **Logs Signal & Storage**: OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | **COMPLETED** |
+| **5** | **Minimal Go Backend & Storage Proxy**: Minimal Go Chi service (`go-chi/chi/v5`), OpenAPI 3.1 contract (`api/openapi.yaml`), authenticated streaming byte-range storage proxy with in-memory footer caching (pre-signed URLs disallowed for security), OpenObserve-style direct OTLP HTTP ingestion (`/v1/traces`, `/v1/metrics`, `/v1/logs`). | **DOCUMENTED** |
+| **6** | **Durable Spool & WAL Protocol**: Append-only WAL, fsync boundary, rotation worker, startup crash recovery. | Pending |
+| **7** | **End-to-End Benchmarks & Compaction**: Real-world benchmark harness across traces, metrics, logs, and small-file compactor. | Pending |
+| **8** | **DuckLake Catalog & Enterprise Auth**: Relational metadata catalog, ACID commits, sub-10ms partition pruning, Enterprise SSO / OAuth2 (OIDC) federation, and autonomous AI Agent API key access control. | Future |
+| **9** | **Session Replay & Frontend Observability**: `rrweb` DOM mutation recording, client PII masking, columnar Parquet session storage, bi-directional trace correlation, and integrated multi-track player dashboard. | Future |
 
 ---
 

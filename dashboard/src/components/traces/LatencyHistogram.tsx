@@ -65,9 +65,14 @@ export const LatencyHistogram: React.FC<LatencyHistogramProps> = ({
     for (const r of rows) {
       const c = Number(r.count) || 0;
       total += c;
-      if (r.status_code === 'ERROR') error += c;
-      else if (r.status_code === 'OK') ok += c;
-      else unset += c;
+      if (r.status_code === 'ERROR') {
+        error += c;
+      } else {
+        ok += c;
+      }
+      if (r.status_code === 'UNSET') {
+        unset += c;
+      }
     }
 
     return {
@@ -118,13 +123,10 @@ export const LatencyHistogram: React.FC<LatencyHistogramProps> = ({
           {/* Status Legends */}
           <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> OK
+              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> OK / Normal
             </span>
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" /> ERROR
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm bg-slate-600 inline-block" /> UNSET
             </span>
           </div>
 
@@ -225,14 +227,7 @@ export const LatencyHistogram: React.FC<LatencyHistogramProps> = ({
                     isSelected ? 'shadow-md shadow-indigo-500/30' : ''
                   }`}
                 >
-                  {/* UNSET segment */}
-                  {unsetFrac > 0 && (
-                    <div
-                      style={{ height: `${unsetFrac * 100}%` }}
-                      className="w-full bg-slate-600 group-hover:bg-slate-500 transition-colors"
-                    />
-                  )}
-                  {/* OK segment */}
+                  {/* OK / Normal segment (includes both explicit OK and standard OTel UNSET) */}
                   {okFrac > 0 && (
                     <div
                       style={{ height: `${okFrac * 100}%` }}
@@ -296,12 +291,6 @@ export const LatencyHistogram: React.FC<LatencyHistogramProps> = ({
                 <div className="flex justify-between text-emerald-400">
                   <span>OK:</span>
                   <span>{hoveredBucket.ok.toLocaleString()}</span>
-                </div>
-              )}
-              {hoveredBucket.unset > 0 && (
-                <div className="flex justify-between text-slate-400">
-                  <span>Unset:</span>
-                  <span>{hoveredBucket.unset.toLocaleString()}</span>
                 </div>
               )}
             </div>

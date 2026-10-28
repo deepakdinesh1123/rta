@@ -87,14 +87,18 @@ Deep design specifications and concrete technical definitions have been separate
 - [06. Future Phases Architecture](file:///Users/deepak/Deepak/github/rta/docs/design/06-future-phases.md): S3-compatible object storage adapter (SeaweedFS/RustFS/AWS S3), file manifest API, DuckDB-Wasm queries, and compaction.
 - [07. Metrics Schema & Arrow Mapping Design](file:///Users/deepak/Deepak/github/rta/docs/design/07-metrics-schema-and-arrow-mapping.md): Normalization of `pmetric.Metrics`, unified Arrow columnar table for Gauges, Sums, and Histograms, and time-series DuckDB rollups.
 - [08. Web Dashboard Architecture](file:///Users/deepak/Deepak/github/rta/docs/design/08-web-dashboard-architecture.md): DuckDB-Wasm in-browser query engine, dual-charting strategy (uPlot + Apache ECharts), HTTP Range requests over S3, and interactive trace waterfall visualization.
+- [09. Logs Schema & Arrow Mapping Design](file:///Users/deepak/Deepak/github/rta/docs/design/09-logs-schema-and-arrow-mapping.md): Normalization of `plog.Logs` to columnar Arrow/Parquet tables, 16-column schema, JSON polymorphic bodies, and trace-to-log correlation.
+- [10. Backend Service & Authenticated Storage Proxy Design](file:///Users/deepak/Deepak/github/rta/docs/design/10-backend-service-and-storage-proxy.md): Private S3 security boundary, Chi router architecture, streaming byte-range storage proxy with in-memory footer caching, and OpenObserve-style direct OTLP ingestion.
 
 ### Technical Specifications (`docs/tech/`)
 - [Tech Stack & Compatibility Matrix](file:///Users/deepak/Deepak/github/rta/docs/tech/tech-stack-and-compatibility.md): Pinned versions (Collector v0.119+, Arrow Go v18, Go 1.23+, devenv, SeaweedFS).
 - [Spool / WAL Binary Format Specification](file:///Users/deepak/Deepak/github/rta/docs/tech/spool-wal-format-spec.md): Binary header, record framing (`0x01` Traces, `0x02` Metrics), length-prefixing, CRC32, and tail corruption repair.
 - [Trace Parquet Schema & DuckDB Verification](file:///Users/deepak/Deepak/github/rta/docs/tech/parquet-schema-spec.md): Parquet schema for traces, Arrow datatypes, dictionary encodings, and DuckDB validation queries.
 - [Metrics Parquet Schema & DuckDB Verification](file:///Users/deepak/Deepak/github/rta/docs/tech/metrics-parquet-schema-spec.md): Parquet schema for metrics, data points, histograms, and DuckDB time-series rollups.
+- [Logs Parquet Schema & DuckDB Verification](file:///Users/deepak/Deepak/github/rta/docs/tech/logs-parquet-schema-spec.md): Parquet schema for logs, severity levels, polymorphic JSON bodies, and DuckDB verification.
+- [OpenAPI Specification](file:///Users/deepak/Deepak/github/rta/api/openapi.yaml): Canonical OpenAPI 3.1 contract for backend manifest API, authenticated storage proxy endpoints, and OTLP ingestion proxy.
 - [Configuration Specification](file:///Users/deepak/Deepak/github/rta/docs/tech/configuration-spec.md): Exporter `Config` struct, Collector `config.yaml`, and builder manifest (`builder-config.yaml`).
-- [Testing & Benchmarking Guide](file:///Users/deepak/Deepak/github/rta/docs/tech/testing-and-benchmarking-guide.md): Unit/integration/crash recovery tests, `telemetrygen` instructions (traces + metrics), and benchmark metrics.
+- [Testing & Benchmarking Guide](file:///Users/deepak/Deepak/github/rta/docs/tech/testing-and-benchmarking-guide.md): Unit/integration/crash recovery tests, `telemetrygen` instructions (traces, metrics, logs), and benchmark metrics.
 - [Dashboard Technical Specification & Protocols](file:///Users/deepak/Deepak/github/rta/docs/tech/dashboard-tech-spec.md): Pinned frontend dependencies, Web Worker query protocols for DuckDB-Wasm, S3 HTTP Range headers, and TypeScript interfaces.
 
 ---
@@ -239,9 +243,11 @@ devenv up
 | **2** | **Parquet Engine, Schemas & S3 Storage** | Arrow Go v18 integration for traces & metrics, atomic Parquet writer with fsync, S3 storage uploader (SeaweedFS/AWS S3), DuckDB S3 verification. | **COMPLETED** |
 | **3** | **Web Dashboard** | DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, traces waterfall and metric time-series visualizations. | **COMPLETED** |
 | **4** | **Logs Signal & Storage** | OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | **COMPLETED** |
-| **5** | **Durable Spool & WAL Protocol** | Append-only spool, fsync boundary, rotation worker, startup crash recovery and tail repair. | Pending |
-| **6** | **End-to-End Benchmarks & Compaction** | Real-world benchmark harness (OTLP -> WAL -> Parquet -> S3 -> DuckDB), small-file compactor. | Pending |
-| **7** | **DuckLake Catalog & Lakehouse Architecture** | DuckLake metadata catalog (DuckDB/PostgreSQL), ACID commit transactions, sub-10ms partition pruning without S3 object listing, and hybrid server/browser query coordination. | Future |
+| **5** | **Minimal Go Backend & Storage Proxy** | Go Chi service (`go-chi/chi/v5`), OpenAPI 3.1 spec-first API (`api/openapi.yaml`), authenticated streaming byte-range storage proxy with in-memory footer caching (pre-signed URLs disallowed for security), OpenObserve-style direct OTLP HTTP ingestion (`/v1/traces`, `/v1/metrics`, `/v1/logs`). | **DOCUMENTED** |
+| **6** | **Durable Spool & WAL Protocol** | Append-only spool, fsync boundary, rotation worker, startup crash recovery and tail repair. | Pending |
+| **7** | **End-to-End Benchmarks & Compaction** | Real-world benchmark harness (OTLP -> WAL -> Parquet -> S3 -> DuckDB), small-file compactor across traces, metrics, and logs. | Pending |
+| **8** | **DuckLake Catalog & Enterprise Auth** | DuckLake metadata catalog (DuckDB/PostgreSQL), ACID commit transactions, sub-10ms partition pruning, Enterprise SSO / OAuth2 (OIDC) federation, and autonomous AI Agent API key access control. | Future |
+| **9** | **Session Replay & Frontend Observability** | `rrweb` DOM mutation recording protocol, client PII masking, columnar Parquet session storage, bi-directional trace-to-replay correlation, and integrated multi-track player dashboard. | Future |
 
 ---
 

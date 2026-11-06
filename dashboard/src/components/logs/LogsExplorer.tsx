@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { dbClient } from '../../db/mosaic';
 import { queries, TimeRangeFilter } from '../../db/queries';
+import { resolveStorageUrls } from '../../db/sources';
 import { LogRecordRow } from '../../types/telemetry';
 import {
   FileText,
@@ -18,10 +19,11 @@ import {
 } from 'lucide-react';
 
 interface LogsExplorerProps {
+  endpoint?: string;
   services: string[];
   selectedService: string;
   onServiceChange: (service: string) => void;
-  bucket: string;
+  bucket?: string;
   timeFilter?: TimeRangeFilter;
   refreshTrigger: number;
   initialTraceId?: string | null;
@@ -29,10 +31,10 @@ interface LogsExplorerProps {
 }
 
 export const LogsExplorer: React.FC<LogsExplorerProps> = ({
+  endpoint,
   services,
   selectedService,
   onServiceChange,
-  bucket,
   timeFilter,
   refreshTrigger,
   initialTraceId,
@@ -55,6 +57,13 @@ export const LogsExplorer: React.FC<LogsExplorerProps> = ({
   const loadLogs = async () => {
     setIsLoading(true);
     try {
+      const urls = await resolveStorageUrls('logs', endpoint || '', timeFilter, selectedService);
+      if (urls.length === 0) {
+        setLogs([]);
+        setSeverityCounts({});
+        return;
+      }
+
       const sql = queries.fetchLogSummaries(
         {
           service: selectedService,
@@ -64,13 +73,13 @@ export const LogsExplorer: React.FC<LogsExplorerProps> = ({
           limit: 250,
         },
         timeFilter,
-        bucket
+        urls
       );
       const res = await dbClient.query<LogRecordRow>(sql);
       setLogs(res.rows);
 
       // Load severity breakdown
-      const sevSql = queries.fetchLogSeverityDistribution(selectedService, timeFilter, bucket);
+      const sevSql = queries.fetchLogSeverityDistribution(selectedService, timeFilter, urls);
       const sevRes = await dbClient.query<{ severity_text: string; count: number }>(sevSql);
       const counts: Record<string, number> = {};
       sevRes.rows.forEach((r) => {
@@ -86,7 +95,7 @@ export const LogsExplorer: React.FC<LogsExplorerProps> = ({
 
   useEffect(() => {
     loadLogs();
-  }, [selectedService, severityFilter, traceFilter, timeFilter, bucket, refreshTrigger]);
+  }, [endpoint, selectedService, severityFilter, traceFilter, timeFilter, refreshTrigger]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();

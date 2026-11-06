@@ -2,10 +2,10 @@
 
 ## Overview
 
-Testing the `parquetexporter` requires validating four strict quality gates:
+Testing the RTA backend and telemetry pipeline requires validating four strict quality gates:
 
-1. **Durability Invariant**: No acknowledged span is ever lost across abrupt process termination.
-2. **Schema Correctness**: Generated Parquet files conform to the v1 specification and load cleanly into DuckDB.
+1. **Durability Invariant**: No acknowledged record is ever lost across abrupt process termination.
+2. **Schema Correctness**: Generated Parquet files conform to specification and load cleanly into DuckDB.
 3. **Thread Safety**: Concurrent ingestion produces zero race conditions or data corruption.
 4. **Predictable Performance**: Memory consumption is bounded under sustained throughput.
 
@@ -13,76 +13,52 @@ Testing the `parquetexporter` requires validating four strict quality gates:
 
 ## Automated Test Suites
 
-### 1. Unit Tests
-- `config_test.go`: Validates valid/invalid configuration thresholds and defaults.
-- `schema_test.go`: Asserts exact Arrow schema generation and attribute normalization.
-- `spool_test.go`: Tests binary framing, CRC32 verification, and byte-level frame decoding.
+### 1. Unit Tests (`backend/internal/...`)
+- `traces_test.go`: Asserts exact Arrow schema generation, dictionary encodings, and attribute normalization for traces.
+- `metrics_test.go`: Tests columnar Arrow generation for Gauges, Sums, and Histograms.
+- `logs_test.go`: Tests 16-column Arrow normalization for logs and polymorphic JSON body representations.
+- `writer_test.go`: Asserts atomic file publishing (`.tmp.parquet` -> `fsync` -> rename) and compression codecs (`snappy`, `zstd`).
+- `cache_test.go`: Verifies LRU eviction and Parquet footer byte-range detection heuristics.
 
 Run:
 ```bash
-go test -v -race ./exporter/parquetexporter/...
+devenv tasks run test:unit
 ```
 
-### 2. Durability & Crash Recovery Tests (`recovery_test.go`)
-- **Torn Write Test**: Simulates an abrupt crash by appending half of a frame's bytes to `.spool.tmp`, invoking `RecoverSegment()`, and asserting that the valid preceding frames are recovered and the partial tail is truncated.
-- **Corrupt Checksum Test**: Bit-flips bytes in the payload, verifying that the frame is rejected.
-- **Uncommitted Cleanup Test**: Places dangling `.tmp.parquet` files in staging, verifying they are scrubbed on startup.
-- **Reconciliation Test**: Ensures that if a Parquet file was already generated and published for a spool segment, restarting the exporter does not produce duplicate Parquet rows.
+### 2. End-to-End Integration Tests (`backend/test/integration/...`)
+Comprehensive test spinning up the complete backend service over real HTTP transports, verifying:
+- Database connectivity check and dynamic SQLite migrations on startup.
+- Direct OTLP HTTP Protobuf intake for `/v1/traces`, `/v1/metrics`, and `/v1/logs`.
+- Dynamic microservice registration across all three signals in SQLite via `GET /api/v1/services`.
+- Atomic Parquet file generation and Apache Arrow metadata validation.
+- Partition-pruned file discovery via `POST /api/v1/query/manifest`.
+- Streaming byte-range storage proxy requests via `GET /api/v1/storage/*` with in-memory footer cache hits (`X-Cache: HIT`, `PAR1` magic bytes).
 
-### 3. Integration Tests (`integration/`)
-Automated test spinning up an in-process Collector instance with `parquetexporter`, ingesting test spans, waiting for rotation, and invoking `duckdb` via Go's `os/exec` or database driver to assert:
-
-- Total row count matches input span count exactly.
-- Specific attributes (`service.name`, `http.method`) match input spans.
-
-### 4. Object Storage Integration Tests (Local SeaweedFS / RustFS)
-For testing the Phase 5 S3 adapter locally:
+Run:
 ```bash
-# Start local SeaweedFS with S3 API on :8333
-weed server -s3 -dir=/tmp/weed_data
+devenv tasks run test:integration
+```
 
-# Run S3 integration tests against local endpoint
-AWS_ENDPOINT_URL=http://localhost:8333 AWS_ACCESS_KEY_ID=any AWS_SECRET_ACCESS_KEY=any \
-go test -v -tags=s3 ./integration/...
+### 3. Comprehensive Analysis (Linter + Unit + Integration)
+```bash
+devenv tasks run check:all
 ```
 
 ---
 
 ## Ingesting Traces with `telemetrygen`
 
-`telemetrygen` is used to generate synthetic, realistic distributed traces.
+The repository provides a hermetic workload generator in `cmd/telemetrygen` that streams realistic traces, metrics, and logs directly to the RTA backend (`http://127.0.0.1:8080/v1/*`) via compressed OTLP HTTP Protobuf.
 
-### 1. Install `telemetrygen`
+### 1. Generate Synthetic Telemetry via Task
 ```bash
-go install go.opentelemetry.io/collector/cmd/telemetrygen@latest
+# Ingest 14 days of realistic traces, metrics, and logs
+devenv tasks run telemetry:generate
 ```
 
-### 2. Run Single Verification Batch (e.g. 10,000 Spans)
+### 2. Run Direct Telemetry Generator
 ```bash
-telemetrygen traces \
-  --otlp-endpoint localhost:4317 \
-  --otlp-insecure \
-  --traces 10000 \
-  --workers 4
-```
-
-### 3. Run Sustained Load Benchmark (Traces)
-```bash
-telemetrygen traces \
-  --otlp-endpoint localhost:4317 \
-  --otlp-insecure \
-  --duration 5m \
-  --rate 5000 \
-  --workers 8
-```
-
-### 4. Generate Test Metrics
-```bash
-telemetrygen metrics \
-  --otlp-endpoint localhost:4317 \
-  --otlp-insecure \
-  --metrics 5000 \
-  --workers 4
+go run ./cmd/telemetrygen
 ```
 
 ---
@@ -144,8 +120,8 @@ When publishing performance benchmarks, record the following standard parameters
 | **Export Latency (p50/p99)** | milliseconds | Time spent inside `ConsumeTraces` (includes disk fsync). |
 | **S3 Upload Latency (p50/p99)**| milliseconds | Time taken to stream finalized Parquet file to SeaweedFS/S3. |
 | **DuckDB S3 Query Latency** | milliseconds | Cold-start and warm query execution time over S3 via `httpfs`. |
-| **Collector RSS Memory** | MiB | Resident memory usage under sustained load. |
-| **Collector CPU** | % of 1 Core / total | CPU consumption during active compression. |
+| **Backend RSS Memory** | MiB | Resident memory usage under sustained load. |
+| **Backend CPU** | % of 1 Core / total | CPU consumption during active compression. |
 | **Parquet File Count** | integer | Total files generated over duration. |
 | **Average File Size** | MiB | Mean size of published Parquet files. |
 | **Dropped Spans** | count | Must be strictly 0. |

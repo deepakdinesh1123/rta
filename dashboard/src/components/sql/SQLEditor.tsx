@@ -1,15 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { dbClient, QueryResult } from '../../db/mosaic';
 import { Play, Clock, Hash, AlertCircle, Database, Copy, Check } from 'lucide-react';
+import { DEFAULT_BACKEND_URL } from '../../config';
+import { resolveStorageUrls } from '../../db/sources';
 
 interface SQLEditorProps {
-  bucket: string;
+  endpoint?: string;
+  bucket?: string;
 }
 
 const TEMPLATE_QUERIES = [
   {
     name: 'RED Metrics',
-    sql: (bucket: string) =>
+    sql: () =>
       `SELECT 
   service_name,
   count(*) AS total_spans,
@@ -18,63 +21,116 @@ const TEMPLATE_QUERIES = [
   round(avg(duration_nano) / 1000000.0, 2) AS avg_duration_ms,
   round(quantile_cont(duration_nano, 0.95) / 1000000.0, 2) AS p95_ms,
   round(quantile_cont(duration_nano, 0.99) / 1000000.0, 2) AS p99_ms
-FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+FROM traces
 GROUP BY service_name
 ORDER BY total_spans DESC;`,
   },
   {
+    name: 'Cost & Token Usage',
+    sql: () =>
+      `SELECT 
+  coalesce(json_extract_string(span_attributes_json, '$.\"gen_ai.conversation.id\"'), 'unknown') AS conversation_id,
+  coalesce(json_extract_string(span_attributes_json, '$.\"gen_ai.request.model\"'), 'gemini-3.8-flash-medium') AS model,
+  count(*) AS total_turns,
+  sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.input_tokens\"') AS bigint)) AS input_tokens,
+  sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.output_tokens\"') AS bigint)) AS output_tokens,
+  round(sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.cost\"') AS double)), 6) AS total_cost_usd
+FROM traces
+WHERE span_name IN ('agy.postinvocation', 'gen_ai.chat')
+GROUP BY 1, 2
+ORDER BY total_cost_usd DESC NULLS LAST;`,
+  },
+  {
     name: 'Top 10 Slowest Spans',
-    sql: (bucket: string) =>
+    sql: () =>
       `SELECT 
   service_name, 
   span_name, 
   round(duration_nano / 1000000.0, 2) AS duration_ms, 
   status_code,
   trace_id 
-FROM read_parquet('s3://${bucket}/traces/**/*.parquet') 
+FROM traces 
 ORDER BY duration_nano DESC 
 LIMIT 10;`,
   },
   {
     name: 'Metrics Summary',
-    sql: (bucket: string) =>
+    sql: () =>
       `SELECT 
   service_name, 
   metric_name, 
   count(*) AS data_points, 
   round(avg(coalesce(value_double, cast(value_int AS DOUBLE))), 2) AS avg_value,
   round(max(coalesce(value_double, cast(value_int AS DOUBLE))), 2) AS max_value
-FROM read_parquet('s3://${bucket}/metrics/**/*.parquet') 
+FROM metrics 
 GROUP BY service_name, metric_name
 ORDER BY data_points DESC;`,
   },
   {
     name: '5s Throughput Buckets',
-    sql: (bucket: string) =>
+    sql: () =>
       `SELECT 
   time_bucket(INTERVAL '5 seconds', to_timestamp(start_time_unix_nano / 1000000000.0)) AS time_window,
   service_name,
   count(*) AS span_count,
   round(avg(duration_nano) / 1000000.0, 2) AS avg_duration_ms
-FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+FROM traces
 GROUP BY 1, 2
 ORDER BY 1 DESC
 LIMIT 20;`,
   },
 ];
 
-export const SQLEditor: React.FC<SQLEditorProps> = ({ bucket }) => {
-  const [sql, setSql] = useState(TEMPLATE_QUERIES[0].sql(bucket));
+export const SQLEditor: React.FC<SQLEditorProps> = ({ endpoint = DEFAULT_BACKEND_URL }) => {
+  const [sql, setSql] = useState(TEMPLATE_QUERIES[0].sql());
   const [result, setResult] = useState<QueryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Pre-register views for traces, metrics, and logs pointing to backend storage proxy URLs
+  const ensureViews = async () => {
+    try {
+      const [traceUrls, metricUrls, logUrls] = await Promise.all([
+        resolveStorageUrls('traces', endpoint),
+        resolveStorageUrls('metrics', endpoint),
+        resolveStorageUrls('logs', endpoint),
+      ]);
+
+      if (traceUrls.length > 0) {
+        await dbClient.query(`CREATE OR REPLACE VIEW traces AS SELECT * FROM read_parquet(${JSON.stringify(traceUrls)});`);
+      }
+      if (metricUrls.length > 0) {
+        await dbClient.query(`CREATE OR REPLACE VIEW metrics AS SELECT * FROM read_parquet(${JSON.stringify(metricUrls)});`);
+      }
+      if (logUrls.length > 0) {
+        await dbClient.query(`CREATE OR REPLACE VIEW logs AS SELECT * FROM read_parquet(${JSON.stringify(logUrls)});`);
+      }
+    } catch (e) {
+      console.warn('Failed to ensure proxy views in DuckDB:', e);
+    }
+  };
+
+  useEffect(() => {
+    ensureViews();
+  }, [endpoint]);
+
   const handleExecute = async () => {
     setIsExecuting(true);
     setError(null);
     try {
-      const res = await dbClient.query(sql);
+      await ensureViews();
+
+      // Normalize any legacy direct S3 or proxy glob paths to the registered views
+      const preparedSql = sql
+        .replace(/read_parquet\(\s*['"]s3:\/\/.*?\/traces\/.*?['"]\s*\)/gi, 'traces')
+        .replace(/read_parquet\(\s*['"]s3:\/\/.*?\/metrics\/.*?['"]\s*\)/gi, 'metrics')
+        .replace(/read_parquet\(\s*['"]s3:\/\/.*?\/logs\/.*?['"]\s*\)/gi, 'logs')
+        .replace(/read_parquet\(\s*['"][^'"]*\/api\/v1\/storage\/traces\/[^'"]*['"]\s*\)/gi, 'traces')
+        .replace(/read_parquet\(\s*['"][^'"]*\/api\/v1\/storage\/metrics\/[^'"]*['"]\s*\)/gi, 'metrics')
+        .replace(/read_parquet\(\s*['"][^'"]*\/api\/v1\/storage\/logs\/[^'"]*['"]\s*\)/gi, 'logs');
+
+      const res = await dbClient.query(preparedSql);
       setResult(res);
     } catch (err: any) {
       setError(err?.message || String(err));
@@ -116,7 +172,7 @@ export const SQLEditor: React.FC<SQLEditorProps> = ({ bucket }) => {
             {TEMPLATE_QUERIES.map((t) => (
               <button
                 key={t.name}
-                onClick={() => setSql(t.sql(bucket))}
+                onClick={() => setSql(t.sql())}
                 className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium transition"
               >
                 {t.name}
@@ -149,7 +205,7 @@ export const SQLEditor: React.FC<SQLEditorProps> = ({ bucket }) => {
           onChange={(e) => setSql(e.target.value)}
           rows={7}
           className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-xs text-indigo-200 focus:outline-none focus:border-indigo-500 leading-relaxed resize-y"
-          placeholder="SELECT * FROM read_parquet('s3://rta-telemetry/traces/**/*.parquet') LIMIT 10;"
+          placeholder="SELECT * FROM traces LIMIT 10;"
         />
       </div>
 

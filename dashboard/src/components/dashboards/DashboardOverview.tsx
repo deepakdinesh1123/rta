@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { dbClient } from '../../db/mosaic';
 import { queries, TimeRangeFilter } from '../../db/queries';
+import { resolveStorageUrls } from '../../db/sources';
 import {
   Activity,
   Layers,
@@ -13,7 +14,8 @@ import {
 } from 'lucide-react';
 
 interface DashboardOverviewProps {
-  bucket: string;
+  endpoint?: string;
+  bucket?: string;
   selectedService: string;
   timeFilter?: TimeRangeFilter;
   refreshTrigger: number;
@@ -37,7 +39,7 @@ interface TopOp {
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
-  bucket,
+  endpoint = 'http://127.0.0.1:8080',
   selectedService,
   timeFilter,
   refreshTrigger,
@@ -50,17 +52,27 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const loadDashboardData = async () => {
     setIsLoading(true);
     try {
-      const statsSql = queries.fetchSystemStats(timeFilter, bucket);
+      const urls = await resolveStorageUrls('traces', endpoint, timeFilter, selectedService);
+      if (urls.length === 0) {
+        setStats(null);
+        setTimeline([]);
+        setTopOps([]);
+        return;
+      }
+
+      const statsSql = queries.fetchSystemStats(timeFilter, urls);
       const statsRes = await dbClient.query(statsSql);
       if (statsRes.rows.length > 0) {
         setStats(statsRes.rows[0]);
+      } else {
+        setStats(null);
       }
 
-      const timelineSql = queries.fetchThroughputTimeline(selectedService, timeFilter, bucket);
+      const timelineSql = queries.fetchThroughputTimeline(selectedService, timeFilter, urls);
       const timelineRes = await dbClient.query<TimelinePoint>(timelineSql);
       setTimeline(timelineRes.rows);
 
-      const topOpsSql = queries.fetchTopOperations(selectedService, timeFilter, bucket);
+      const topOpsSql = queries.fetchTopOperations(selectedService, timeFilter, urls);
       const topOpsRes = await dbClient.query<TopOp>(topOpsSql);
       setTopOps(topOpsRes.rows);
     } catch (err) {
@@ -72,7 +84,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   useEffect(() => {
     loadDashboardData();
-  }, [bucket, selectedService, refreshTrigger, timeFilter]);
+  }, [endpoint, selectedService, refreshTrigger, timeFilter]);
 
   const maxTimelineCount = Math.max(...timeline.map((t) => Number(t.span_count || 0)), 1);
   const maxTopOpCount = Math.max(...topOps.map((o) => Number(o.call_count || 0)), 1);

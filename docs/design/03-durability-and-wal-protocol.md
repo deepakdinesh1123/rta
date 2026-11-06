@@ -57,9 +57,9 @@ sequenceDiagram
     Exporter->>Spool: file.Sync() (fsync)
 
     alt Sync Success
-        Exporter-->>OTLP: nil (Success acknowledged)
+        Exporter-->>OTLP: 200 OK (Success acknowledged)
     else Sync Failure (e.g. ENOSPC, EIO)
-        Exporter-->>OTLP: error (Collector retries or routes to dead-letter)
+        Exporter-->>OTLP: error (Client receives HTTP 503/429 and retries)
     end
 ```
 
@@ -99,7 +99,7 @@ The background worker operates in a decoupled loop:
 
 ## Startup Recovery & Reconciliation
 
-When the Collector boots (or restarts after a sudden crash):
+When the backend service boots (or restarts after a sudden crash):
 
 ```mermaid
 flowchart TD
@@ -135,8 +135,8 @@ flowchart TD
 | **Crash after Spool Ack, before Parquet** | `.spool` intact on disk. | Recovery discovers `.spool`, re-encodes to Parquet. **Zero data loss.** |
 | **Crash during Parquet Write** | Incomplete `.tmp.parquet` left on disk. | Incomplete file wiped on startup; spool reprocessed. **Zero data corruption.** |
 | **Crash after Parquet Rename, before Spool Delete** | Both `.parquet` and `.spool` exist. | Recovery checks file metadata; sees `.parquet` already published; retires spool. **No duplicate Parquet file created.** |
-| **Disk Full (`ENOSPC`)** | Write or `Sync()` returns error. | `ConsumeTraces` propagates error to Collector. Batch processor retries or upstream receives backpressure. Exporter rejects further writes until disk clears. |
-| **Permission Denied (`EACCES`)** | Directory initialization or file open fails. | Exporter fails to start (`Start()` returns error). Collector halts cleanly. |
+| **Disk Full (`ENOSPC`)** | Write or `Sync()` returns error. | Ingestion handler returns HTTP 503 / 429. Upstream receives backpressure and retries. Backend rejects further writes until disk clears. |
+| **Permission Denied (`EACCES`)** | Directory initialization or file open fails. | Backend fails to start (`Start()` returns error). Server process halts cleanly. |
 
 ### Documented Delivery Guarantee:
 - **At-Least-Once Delivery**: The system guarantees zero loss of acknowledged records. 

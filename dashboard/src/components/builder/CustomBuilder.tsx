@@ -2,10 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import * as Plot from '@observablehq/plot';
 import { dbClient } from '../../db/mosaic';
 import { MarkType, UserChartSpec } from '../../types/chartSpec';
+import { resolveStorageUrls } from '../../db/sources';
+import { toReadParquetSql } from '../../db/queries';
+import { DEFAULT_BACKEND_URL } from '../../config';
 import { Sliders, Code, Play, Copy, Check } from 'lucide-react';
 
 interface CustomBuilderProps {
-  bucket: string;
+  endpoint?: string;
+  bucket?: string;
 }
 
 const TRACE_COLUMNS = [
@@ -27,7 +31,7 @@ const METRIC_COLUMNS = [
   'time_unix_nano',
 ];
 
-export const CustomBuilder: React.FC<CustomBuilderProps> = ({ bucket }) => {
+export const CustomBuilder: React.FC<CustomBuilderProps> = ({ endpoint = DEFAULT_BACKEND_URL }) => {
   const chartRef = useRef<HTMLDivElement>(null);
   const [table, setTable] = useState<'traces' | 'metrics'>('traces');
   const [markType, setMarkType] = useState<MarkType>('rectY');
@@ -45,6 +49,13 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ bucket }) => {
   const runCustomQuery = async () => {
     setError(null);
     try {
+      const urls = await resolveStorageUrls(table, endpoint);
+      if (urls.length === 0) {
+        setPreviewData([]);
+        return;
+      }
+      const sourceSql = toReadParquetSql(urls, table);
+
       let sql = '';
       if (markType === 'rectY') {
         sql = `
@@ -52,7 +63,7 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ bucket }) => {
             round(${xChannel}, 1) AS x,
             ${fillChannel} AS fill,
             count(*) AS y
-          FROM read_parquet('s3://${bucket}/${table}/**/*.parquet')
+          FROM ${sourceSql}
           GROUP BY 1, 2
           LIMIT 100;
         `;
@@ -62,7 +73,7 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ bucket }) => {
             to_timestamp(time_unix_nano / 1000000000.0) AS x,
             ${yChannel} AS y,
             ${fillChannel} AS fill
-          FROM read_parquet('s3://${bucket}/${table}/**/*.parquet')
+          FROM ${sourceSql}
           LIMIT 200;
         `;
       } else {
@@ -71,7 +82,7 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ bucket }) => {
             ${xChannel} AS x,
             ${yChannel} AS y,
             ${fillChannel} AS fill
-          FROM read_parquet('s3://${bucket}/${table}/**/*.parquet')
+          FROM ${sourceSql}
           LIMIT 100;
         `;
       }
@@ -85,7 +96,7 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ bucket }) => {
 
   useEffect(() => {
     runCustomQuery();
-  }, [table, markType, xChannel, yChannel, fillChannel, bucket]);
+  }, [table, markType, xChannel, yChannel, fillChannel, endpoint]);
 
   // Render the Observable Plot whenever preview data updates
   useEffect(() => {

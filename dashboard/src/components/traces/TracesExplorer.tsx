@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { dbClient } from '../../db/mosaic';
 import { queries, TimeRangeFilter } from '../../db/queries';
+import { resolveStorageUrls } from '../../db/sources';
 import { TraceSummary, TraceSpanRow } from '../../types/telemetry';
 import { LatencyHistogram } from './LatencyHistogram';
 import { TraceList } from './TraceList';
@@ -19,16 +20,17 @@ import {
 } from 'lucide-react';
 
 interface TracesExplorerProps {
+  endpoint?: string;
   selectedService: string;
-  bucket: string;
+  bucket?: string;
   timeFilter?: TimeRangeFilter;
   refreshTrigger: number;
   onNavigateToLogs?: (traceId: string) => void;
 }
 
 export const TracesExplorer: React.FC<TracesExplorerProps> = ({
+  endpoint,
   selectedService,
-  bucket,
   timeFilter,
   refreshTrigger,
   onNavigateToLogs,
@@ -38,6 +40,7 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [activeSpans, setActiveSpans] = useState<TraceSpanRow[]>([]);
   const [selectedSpan, setSelectedSpan] = useState<TraceSpanRow | null>(null);
+  const [resolvedUrls, setResolvedUrls] = useState<string[]>([]);
 
   // Facet & search filters
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OK' | 'ERROR'>('ALL');
@@ -50,6 +53,16 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
   const loadTraces = async () => {
     setIsLoading(true);
     try {
+      const urls = await resolveStorageUrls('traces', endpoint || '', timeFilter, selectedService);
+      setResolvedUrls(urls);
+      if (urls.length === 0) {
+        setTraces([]);
+        setSelectedTraceId(null);
+        setActiveSpans([]);
+        setLatencyData([]);
+        return;
+      }
+
       let minDurationMs: number | undefined;
       let maxDurationMs: number | undefined;
 
@@ -78,7 +91,7 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
           limit: 100,
         },
         timeFilter,
-        bucket
+        urls
       );
       const res = await dbClient.query<TraceSummary>(traceSql);
       setTraces(res.rows);
@@ -92,7 +105,7 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
       }
 
       // Fetch latency histogram
-      const histSql = queries.fetchLatencyDistribution(selectedService, timeFilter, bucket);
+      const histSql = queries.fetchLatencyDistribution(selectedService, timeFilter, urls);
       const histRes = await dbClient.query(histSql);
       setLatencyData(histRes.rows);
     } catch (err) {
@@ -104,14 +117,14 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
 
   // Load spans whenever selected trace changes
   useEffect(() => {
-    if (!selectedTraceId) {
+    if (!selectedTraceId || resolvedUrls.length === 0) {
       setActiveSpans([]);
       return;
     }
 
     const loadSpans = async () => {
       try {
-        const sql = queries.fetchTraceSpans(selectedTraceId, bucket);
+        const sql = queries.fetchTraceSpans(selectedTraceId, resolvedUrls);
         const res = await dbClient.query<TraceSpanRow>(sql);
         setActiveSpans(res.rows);
         if (res.rows.length > 0) {
@@ -123,11 +136,11 @@ export const TracesExplorer: React.FC<TracesExplorerProps> = ({
     };
 
     loadSpans();
-  }, [selectedTraceId, bucket]);
+  }, [selectedTraceId, resolvedUrls]);
 
   useEffect(() => {
     loadTraces();
-  }, [selectedService, statusFilter, durationPreset, selectedBucketRange, timeFilter, bucket, refreshTrigger]);
+  }, [endpoint, selectedService, statusFilter, durationPreset, selectedBucketRange, timeFilter, refreshTrigger]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();

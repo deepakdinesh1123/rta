@@ -40,7 +40,7 @@ For local testing and validation of the S3 adapter before deploying against clou
 | **Toolchain & Nix Integration** | **Native** in Nixpkgs (`pkgs.seaweedfs`), integrates directly into `devenv.nix`. | **Manual setup**; not in standard Nixpkgs channels. |
 | **HTTP Range Requests** | **Rock-solid** support for byte-range queries (`Range: bytes=X-Y`), critical for Parquet footer and column chunk scans by DuckDB and DuckDB-Wasm. | Implements S3 REST API, but edge-case range requests and pre-signed URL behaviors are less tested with DuckDB-Wasm. |
 | **Local Zero-Config Run** | Single binary command: `weed server -s3 -dir=/tmp/seaweedfs` spins up master, volume, filer, and S3 API gateway on `:8333`. | Lightweight single binary with low idle memory overhead. |
-| **Ecosystem Synergy** | Written in Go, aligning with our collector and exporter runtime and debugging tools. | Written in Rust; memory-safe with high concurrency. |
+| **Ecosystem Synergy** | Written in Go, aligning with our Go backend runtime and debugging tools. | Written in Rust; memory-safe with high concurrency. |
 
 #### Architectural Decision:
 - **Default Local Engine**: Use **SeaweedFS** for local development, integration tests, and DuckDB-Wasm verification due to its hermetic availability in Nixpkgs, reliable HTTP range handling, and battle-tested CORS header support.
@@ -93,10 +93,8 @@ While traces and metrics were implemented in Phases 1 and 2, **Phase 4** extends
 
 ```mermaid
 flowchart LR
-    OTLPLogs["OTLP Logs\n(:4317/:4318)"] --> Receiver["Collector OTLP Receiver"]
-    Receiver --> BatchProc["Batch Processor"]
-    BatchProc --> LogExporter["Parquet Exporter\n(ConsumeLogs)"]
-    LogExporter --> ArrowNorm["Arrow Normalization\n(16-column schema)"]
+    OTLPLogs["OTLP Logs\n(POST :8080/v1/logs)"] --> Ingestion["Backend Ingest Handler\n(IngestLogs)"]
+    Ingestion --> ArrowNorm["Arrow Normalization\n(16-column schema)"]
     ArrowNorm --> ParquetWrite["Atomic Parquet Writer\n(/output/logs/*.parquet)"]
     ParquetWrite --> S3Up["S3 Streaming Uploader\n(s3://.../logs/...)"]
 ```
@@ -173,7 +171,7 @@ flowchart TD
     subgraph Ingress["Clients & Identities"]
         Browser["Human Engineers\n(Web Dashboard via SSO / OAuth2)"]
         Agent["Autonomous AI Agents\n(API Keys / Machine-to-Machine)"]
-        Collector["OTel Collector Exporters\n(OTLP Streaming Pipeline)"]
+        Telemetry["Application Telemetry\n(OTLP Streaming Pipeline)"]
     end
 
     subgraph Security["RTA Backend & Auth Gateway"]
@@ -188,7 +186,7 @@ flowchart TD
 
     Browser --> AuthGW
     Agent --> AuthGW
-    Collector --> StorageProxy
+    Telemetry --> AuthGW
     AuthGW --> StorageProxy
     StorageProxy --> DuckLakeCatalog
     StorageProxy --> S3Storage

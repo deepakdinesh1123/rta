@@ -1,3 +1,5 @@
+import { DEFAULT_BACKEND_URL, DEFAULT_BUCKET } from '../config';
+
 export interface QueryResult<T = any> {
   rows: T[];
   columns: { name: string; type: string }[];
@@ -14,7 +16,7 @@ class DuckDBClient {
   private initialized = false;
   private initPromise: Promise<void> | null = null;
 
-  init(s3Endpoint = 'http://127.0.0.1:8333', bucket = 'rta-telemetry', useSSL = false): Promise<void> {
+  init(s3Endpoint = DEFAULT_BACKEND_URL, bucket = DEFAULT_BUCKET, useSSL = false): Promise<void> {
     if (this.initialized) return Promise.resolve();
     if (this.initPromise) return this.initPromise;
 

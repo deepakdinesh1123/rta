@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { dbClient } from './db/mosaic';
-import { queries, TimeRangeFilter } from './db/queries';
+import { TimeRangeFilter } from './db/queries';
+import { fetchBackendServices } from './db/sources';
+import { DEFAULT_BACKEND_URL, DEFAULT_BUCKET } from './config';
 import { Sidebar, NavTab } from './components/common/Sidebar';
 import { TopBar, RefreshInterval } from './components/common/TopBar';
 import { ServicesOverview } from './components/services/ServicesOverview';
@@ -26,28 +28,21 @@ export const App: React.FC = () => {
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [initError, setInitError] = useState<string | null>(null);
 
-  const endpoint = 'http://127.0.0.1:8333';
-  const bucket = 'rta-telemetry';
+  const [endpoint] = useState<string>(DEFAULT_BACKEND_URL);
+  const [bucket] = useState<string>(DEFAULT_BUCKET);
   const refreshTimerRef = useRef<any>(null);
 
   // Initialize query engine and load services
-  const initEngine = async () => {
+  const initEngine = async (ep = endpoint) => {
     setIsConnected(false);
     setInitError(null);
     try {
-      await dbClient.init(endpoint, bucket, false);
+      await dbClient.init(ep, bucket, false);
       setIsConnected(true);
 
-      // Load available services
-      try {
-        const sql = queries.fetchServices(bucket);
-        const res = await dbClient.query<{ service_name: string }>(sql);
-        const svcList = res.rows.map((r) => r.service_name).filter(Boolean);
-        setServices(svcList);
-      } catch (svcErr) {
-        console.warn('Service query failed:', svcErr);
-        setServices(['frontend-web', 'auth-service', 'payment-gateway', 'order-processor']);
-      }
+      // Load available services directly from backend GET /api/v1/services
+      const svcList = await fetchBackendServices(ep);
+      setServices(svcList);
     } catch (err: any) {
       console.error('Failed to initialize telemetry engine:', err);
       setInitError(err?.message || String(err));
@@ -141,7 +136,7 @@ export const App: React.FC = () => {
                   <div className="font-semibold text-amber-200">Telemetry Engine Notice:</div>
                   <div>{initError}</div>
                   <div className="text-slate-400 mt-1 font-sans">
-                    Ensure collector and telemetry pipeline services are running.
+                    Ensure backend and telemetry pipeline services are running.
                   </div>
                 </div>
               </div>
@@ -149,7 +144,7 @@ export const App: React.FC = () => {
 
             {activeTab === 'services' && (
               <ServicesOverview
-                bucket={bucket}
+                endpoint={endpoint}
                 timeFilter={timeFilter}
                 onNavigateToTraces={navigateToTraces}
                 onNavigateToMetrics={navigateToMetrics}
@@ -159,7 +154,7 @@ export const App: React.FC = () => {
 
             {activeTab === 'dashboards' && (
               <DashboardOverview
-                bucket={bucket}
+                endpoint={endpoint}
                 selectedService={selectedService}
                 timeFilter={timeFilter}
                 refreshTrigger={refreshTrigger}
@@ -168,8 +163,8 @@ export const App: React.FC = () => {
 
             {activeTab === 'traces' && (
               <TracesExplorer
+                endpoint={endpoint}
                 selectedService={selectedService}
-                bucket={bucket}
                 timeFilter={timeFilter}
                 refreshTrigger={refreshTrigger}
                 onNavigateToLogs={navigateToLogs}
@@ -178,10 +173,10 @@ export const App: React.FC = () => {
 
             {activeTab === 'metrics' && (
               <MetricsExplorer
+                endpoint={endpoint}
                 services={services}
                 selectedService={selectedService}
                 onServiceChange={setSelectedService}
-                bucket={bucket}
                 timeFilter={timeFilter}
                 refreshTrigger={refreshTrigger}
               />
@@ -189,10 +184,10 @@ export const App: React.FC = () => {
 
             {activeTab === 'logs' && (
               <LogsExplorer
+                endpoint={endpoint}
                 services={services}
                 selectedService={selectedService}
                 onServiceChange={setSelectedService}
-                bucket={bucket}
                 timeFilter={timeFilter}
                 refreshTrigger={refreshTrigger}
                 initialTraceId={targetTraceId}
@@ -201,11 +196,11 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'sql' && (
-              <SQLEditor bucket={bucket} />
+              <SQLEditor endpoint={endpoint} />
             )}
 
             {activeTab === 'builder' && (
-              <CustomBuilder bucket={bucket} />
+              <CustomBuilder endpoint={endpoint} />
             )}
           </div>
         </main>

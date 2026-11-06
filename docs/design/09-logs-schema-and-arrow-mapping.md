@@ -12,10 +12,8 @@ Logs represent high-volume, semi-structured event streams emitted by distributed
 
 ```mermaid
 flowchart LR
-    OTLPLogs["OTLP Logs\n(OTLP/gRPC :4317 / HTTP :4318)"] --> OTLPRecv["Collector OTLP Receiver"]
-    OTLPRecv --> BatchProc["Batch Processor\n(8192 items / 1s timeout)"]
-    BatchProc --> ParquetExp["Parquet Exporter\n(ConsumeLogs)"]
-    ParquetExp --> ArrowConv["LogsToRecordBatch\n(16-column Arrow Table)"]
+    OTLPLogs["OTLP Logs\n(POST :8080/v1/logs)"] --> IngestHandler["Backend Ingest Handler\n(IngestLogs)"]
+    IngestHandler --> ArrowConv["LogsToRecordBatch\n(16-column Arrow Table)"]
     ArrowConv --> ParquetAtomic["Atomic Parquet Writer\n(/output/logs/*.tmp.parquet -> rename)"]
     ParquetAtomic --> S3Upload["S3 Streaming Uploader\n(s3://rta-telemetry/logs/...)"]
     S3Upload --> DuckDBWasm["DuckDB & DuckDB-Wasm\n(Vectorized Scan & Trace Joins)"]
@@ -31,7 +29,7 @@ The logs table employs a typed, columnar layout that minimizes storage footprint
 | :--- | :--- | :---: | :--- |
 | `schema_version` | `Int32` | No | Schema version constant (currently `1`). |
 | `timestamp_unix_nano` | `Int64` | No | Log event generation timestamp in nanoseconds since Unix epoch. Falls back to observed timestamp if unset. |
-| `observed_timestamp_unix_nano` | `Int64` | No | Nanoseconds when the log was captured/observed by the collector. |
+| `observed_timestamp_unix_nano` | `Int64` | No | Nanoseconds when the log was captured/observed by the ingestion service. |
 | `severity_number` | `Int32` | No | Numerical OpenTelemetry severity (1-24), allowing range filters (`>= 17` for Errors). |
 | `severity_text` | `String` | No | Canonical severity text (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`). |
 | `body_string` | `String` | No | Text representation of the log body, optimized for full-text search. |

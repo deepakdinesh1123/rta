@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	mathrand "math/rand"
+	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -18,12 +22,10 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 var (
-	endpointFlag = flag.String("endpoint", "", "OTLP gRPC endpoint (default from OTLP_ENDPOINT or 127.0.0.1:4317)")
+	endpointFlag = flag.String("endpoint", "", "OTLP HTTP endpoint (default from OTLP_ENDPOINT or http://127.0.0.1:8080)")
 )
 
 func randomTraceID() pcommon.TraceID {
@@ -48,15 +50,22 @@ type ServiceConfig struct {
 	BaseActiveReq int
 }
 
-var allServices = []ServiceConfig{
-	{Name: "frontend-web", BaseLatencyMs: 45.0, LatencyJitter: 25.0, NormalError: 0.005, BaseCPU: 0.35, BaseMemMB: 512, BaseActiveReq: 60},
-	{Name: "auth-service", BaseLatencyMs: 12.0, LatencyJitter: 8.0, NormalError: 0.008, BaseCPU: 0.22, BaseMemMB: 256, BaseActiveReq: 35},
-	{Name: "checkout-service", BaseLatencyMs: 140.0, LatencyJitter: 60.0, NormalError: 0.010, BaseCPU: 0.48, BaseMemMB: 768, BaseActiveReq: 50},
-	{Name: "payment-gateway", BaseLatencyMs: 180.0, LatencyJitter: 80.0, NormalError: 0.015, BaseCPU: 0.38, BaseMemMB: 384, BaseActiveReq: 30},
-	{Name: "inventory-api", BaseLatencyMs: 18.0, LatencyJitter: 10.0, NormalError: 0.005, BaseCPU: 0.28, BaseMemMB: 1024, BaseActiveReq: 40},
-	{Name: "order-processor", BaseLatencyMs: 95.0, LatencyJitter: 35.0, NormalError: 0.005, BaseCPU: 0.62, BaseMemMB: 1536, BaseActiveReq: 65},
-	{Name: "shipping-service", BaseLatencyMs: 30.0, LatencyJitter: 15.0, NormalError: 0.002, BaseCPU: 0.18, BaseMemMB: 320, BaseActiveReq: 25},
-	{Name: "recommendation-engine", BaseLatencyMs: 380.0, LatencyJitter: 140.0, NormalError: 0.005, BaseCPU: 0.82, BaseMemMB: 3072, BaseActiveReq: 85},
+func sendOTLP(ctx context.Context, client *http.Client, url string, data []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
 }
 
 func main() {
@@ -67,22 +76,18 @@ func main() {
 		endpoint = os.Getenv("OTLP_ENDPOINT")
 	}
 	if endpoint == "" {
-		endpoint = "127.0.0.1:4317"
+		endpoint = "http://127.0.0.1:8080"
 	}
+	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
+		endpoint = "http://" + endpoint
+	}
+	endpoint = strings.TrimRight(endpoint, "/")
 
 	fmt.Printf("=== RTA High-Fidelity Telemetry Generator ===\n")
-	fmt.Printf("Target OTLP gRPC endpoint: %s\n", endpoint)
+	fmt.Printf("Target OTLP HTTP endpoint: %s\n", endpoint)
 	fmt.Printf("Generating historical telemetry across the past 14 days with diurnal traffic & 5-10s incident...\n")
 
-	conn, err := grpc.Dial(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		log.Fatalf("Failed to connect to %s: %v", endpoint, err)
-	}
-	defer conn.Close()
-
-	traceClient := ptraceotlp.NewGRPCClient(conn)
-	metricClient := pmetricotlp.NewGRPCClient(conn)
-	logClient := plogotlp.NewGRPCClient(conn)
+	httpClient := &http.Client{Timeout: 30 * time.Second}
 	ctx := context.Background()
 
 	now := time.Now()
@@ -92,141 +97,126 @@ func main() {
 
 	// 14 days history: from 14 days ago down to today (day 0)
 	for day := 14; day >= 0; day-- {
-		// Hours throughout the day: 03:00 (night low), 09:30 (morning rush), 14:15 (afternoon peak), 18:00 (evening), 22:30 (late evening)
 		hours := []int{3, 9, 14, 18, 22}
-
-		// Day 3 at 14:00 is our major incident outage!
 		isIncidentDay := (day == 3)
 
 		for _, hr := range hours {
 			isIncidentWindow := isIncidentDay && (hr == 14)
-			windowTime := now.AddDate(0, 0, -day).Truncate(24 * time.Hour).Add(time.Duration(hr)*time.Hour + 15*time.Minute)
+			windowTime := now.AddDate(0, 0, -day).Truncate(24 * time.Hour).Add(time.Duration(hr) * time.Hour)
 
-			// Determine load factor: peak hours (9, 14, 18) have higher trace volume
-			loadFactor := 15
-			if hr == 14 || hr == 9 {
-				loadFactor = 30
+			allServices := []ServiceConfig{
+				{Name: "frontend-web", BaseLatencyMs: 4.2, LatencyJitter: 3.5, NormalError: 0.01, BaseCPU: 0.25, BaseMemMB: 512, BaseActiveReq: 45},
+				{Name: "api-gateway", BaseLatencyMs: 3.1, LatencyJitter: 2.0, NormalError: 0.005, BaseCPU: 0.35, BaseMemMB: 384, BaseActiveReq: 60},
+				{Name: "auth-service", BaseLatencyMs: 8.5, LatencyJitter: 4.0, NormalError: 0.02, BaseCPU: 0.20, BaseMemMB: 256, BaseActiveReq: 25},
+				{Name: "order-processor", BaseLatencyMs: 14.0, LatencyJitter: 8.0, NormalError: 0.015, BaseCPU: 0.45, BaseMemMB: 768, BaseActiveReq: 40},
+				{Name: "checkout-service", BaseLatencyMs: 18.0, LatencyJitter: 12.0, NormalError: 0.02, BaseCPU: 0.50, BaseMemMB: 896, BaseActiveReq: 35},
+				{Name: "payment-gateway", BaseLatencyMs: 35.0, LatencyJitter: 20.0, NormalError: 0.01, BaseCPU: 0.30, BaseMemMB: 400, BaseActiveReq: 20},
+				{Name: "inventory-service", BaseLatencyMs: 6.5, LatencyJitter: 3.0, NormalError: 0.005, BaseCPU: 0.18, BaseMemMB: 320, BaseActiveReq: 15},
+				{Name: "notification-worker", BaseLatencyMs: 25.0, LatencyJitter: 15.0, NormalError: 0.03, BaseCPU: 0.15, BaseMemMB: 192, BaseActiveReq: 10},
 			}
 
-			// 1. Build and export traces & logs batch
+			// 1. Build and export traces batch
 			traces := ptrace.NewTraces()
 			logs := plog.NewLogs()
+
 			for _, svc := range allServices {
 				rs := traces.ResourceSpans().AppendEmpty()
 				rs.Resource().Attributes().PutStr("service.name", svc.Name)
 				rs.Resource().Attributes().PutStr("deployment.environment", "production")
-
-				ss := rs.ScopeSpans().AppendEmpty()
-				ss.Scope().SetName("rta.telemetry.pipeline")
-				ss.Scope().SetVersion("2.0.0")
+				rs.Resource().Attributes().PutStr("host.name", "rta-node-"+svc.Name)
 
 				rl := logs.ResourceLogs().AppendEmpty()
 				rl.Resource().Attributes().PutStr("service.name", svc.Name)
 				rl.Resource().Attributes().PutStr("deployment.environment", "production")
 
+				ss := rs.ScopeSpans().AppendEmpty()
+				ss.Scope().SetName("rta.telemetry.generator")
+				ss.Scope().SetVersion("1.0.0")
+
 				sl := rl.ScopeLogs().AppendEmpty()
-				sl.Scope().SetName("rta.telemetry.logger")
-				sl.Scope().SetVersion("2.0.0")
+				sl.Scope().SetName("rta.telemetry.generator")
 
-				for i := 0; i < loadFactor; i++ {
-					traceID := randomTraceID()
-					rootSpanID := randomSpanID()
+				batchSize := 20 + mathrand.Intn(15)
+				if isIncidentWindow && (svc.Name == "payment-gateway" || svc.Name == "checkout-service") {
+					batchSize = 80 + mathrand.Intn(40)
+				}
 
-					// Check if this span is during the 5-10 second latency incident!
-					var durationNano int64
-					isError := false
-					var errorMsg string
-					var httpStatus int64 = 200
+				for i := 0; i < batchSize; i++ {
+					tid := randomTraceID()
+					sid := randomSpanID()
 
-					if isIncidentWindow && (svc.Name == "payment-gateway" || svc.Name == "checkout-service" || svc.Name == "frontend-web") {
-						// CRITICAL INCIDENT: 5.0 to 9.8 seconds latency!
-						latencySec := 5.2 + mathrand.Float64()*4.6 // 5.2s - 9.8s
-						durationNano = int64(latencySec * 1_000_000_000)
+					span := ss.Spans().AppendEmpty()
+					span.SetTraceID(tid)
+					span.SetSpanID(sid)
+					span.SetName("Handle" + strings.Title(svc.Name))
+					span.SetKind(ptrace.SpanKindServer)
 
-						// 40% error rate during outage
-						if mathrand.Float64() < 0.40 {
-							isError = true
-							httpStatus = 504
-							errorMsg = fmt.Sprintf("Upstream gateway timeout after %.2fs", latencySec)
-						}
-					} else {
-						// Normal healthy execution
-						durationMs := svc.BaseLatencyMs + (mathrand.Float64()-0.5)*svc.LatencyJitter
-						if durationMs < 2.0 {
-							durationMs = 2.0
-						}
-						durationNano = int64(durationMs * 1_000_000)
+					offsetMs := mathrand.Intn(50000)
+					spanStart := windowTime.Add(time.Duration(offsetMs) * time.Millisecond)
 
-						if mathrand.Float64() < svc.NormalError {
-							isError = true
-							httpStatus = 500
-							errorMsg = "Internal processing error: transient failure"
-						}
+					latencyMs := svc.BaseLatencyMs + (mathrand.Float64()-0.5)*svc.LatencyJitter*2
+					if latencyMs < 0.5 {
+						latencyMs = 0.5
 					}
 
-					spanStart := windowTime.Add(time.Duration(i*3) * time.Second)
-					spanEnd := spanStart.Add(time.Duration(durationNano))
+					isError := (mathrand.Float64() < svc.NormalError)
+					errorMsg := ""
 
-					// Root Span
-					span := ss.Spans().AppendEmpty()
-					span.SetTraceID(traceID)
-					span.SetSpanID(rootSpanID)
-					span.SetName(fmt.Sprintf("%s.handleRequest", svc.Name))
-					span.SetKind(ptrace.SpanKindServer)
+					if isIncidentWindow && (svc.Name == "payment-gateway" || svc.Name == "checkout-service") {
+						latencyMs = 5000.0 + mathrand.Float64()*5000.0 // 5.0s - 10.0s huge latency!
+						isError = (mathrand.Float64() < 0.85)          // 85% error rate!
+						errorMsg = "gateway timeout: upstream payment processor failed to respond within 5000ms"
+					}
+
+					durationNano := int64(latencyMs * 1e6)
 					span.SetStartTimestamp(pcommon.NewTimestampFromTime(spanStart))
-					span.SetEndTimestamp(pcommon.NewTimestampFromTime(spanEnd))
+					span.SetEndTimestamp(pcommon.NewTimestampFromTime(spanStart.Add(time.Duration(durationNano))))
+
 					span.Attributes().PutStr("http.method", "POST")
-					span.Attributes().PutStr("http.route", fmt.Sprintf("/api/v1/%s", svc.Name))
-					span.Attributes().PutInt("http.status_code", httpStatus)
+					span.Attributes().PutStr("http.route", "/api/v1/"+svc.Name)
+					span.Attributes().PutInt("http.status_code", 200)
 
 					if isError {
 						span.Status().SetCode(ptrace.StatusCodeError)
+						if errorMsg == "" {
+							errorMsg = "connection pool exhausted or internal error"
+						}
 						span.Status().SetMessage(errorMsg)
+						span.Attributes().PutInt("http.status_code", 500)
+
+						logRec := sl.LogRecords().AppendEmpty()
+						logRec.SetTimestamp(pcommon.NewTimestampFromTime(spanStart.Add(time.Duration(durationNano))))
+						logRec.SetObservedTimestamp(logRec.Timestamp())
+						logRec.SetSeverityNumber(plog.SeverityNumberError)
+						logRec.SetSeverityText("ERROR")
+						logRec.SetTraceID(tid)
+						logRec.SetSpanID(sid)
+						logRec.Body().SetStr(fmt.Sprintf("[%s] Error processing request: %s", svc.Name, errorMsg))
+						logRec.Attributes().PutStr("error.type", "DatabaseTimeout")
+						logRec.Attributes().PutInt("error.code", 500)
 					} else {
 						span.Status().SetCode(ptrace.StatusCodeOk)
+
+						if mathrand.Float64() < 0.15 {
+							logRec := sl.LogRecords().AppendEmpty()
+							logRec.SetTimestamp(pcommon.NewTimestampFromTime(spanStart))
+							logRec.SetObservedTimestamp(logRec.Timestamp())
+							logRec.SetSeverityNumber(plog.SeverityNumberInfo)
+							logRec.SetSeverityText("INFO")
+							logRec.SetTraceID(tid)
+							logRec.SetSpanID(sid)
+							logRec.Body().SetStr(fmt.Sprintf("[%s] Successfully executed %s in %.2fms", svc.Name, span.Name(), latencyMs))
+						}
 					}
 
-					// Correlated Log Record:
-					lr := sl.LogRecords().AppendEmpty()
-					lr.SetTimestamp(pcommon.NewTimestampFromTime(spanStart))
-					lr.SetObservedTimestamp(pcommon.NewTimestampFromTime(spanStart))
-					lr.SetTraceID(traceID)
-					lr.SetSpanID(rootSpanID)
-					lr.Attributes().PutStr("http.route", fmt.Sprintf("/api/v1/%s", svc.Name))
-					lr.Attributes().PutStr("http.method", "POST")
-					lr.Attributes().PutInt("http.status_code", httpStatus)
-
-					if isError {
-						lr.SetSeverityNumber(plog.SeverityNumberError)
-						lr.SetSeverityText("ERROR")
-						m := lr.Body().SetEmptyMap()
-						m.PutStr("error_message", errorMsg)
-						m.PutStr("service", svc.Name)
-						m.PutDouble("latency_sec", math.Round((float64(durationNano)/1e9)*100)/100)
-						m.PutInt("http_status", httpStatus)
-
-						// Extra Warn log during incident
-						lrWarn := sl.LogRecords().AppendEmpty()
-						lrWarn.SetTimestamp(pcommon.NewTimestampFromTime(spanStart.Add(500 * time.Millisecond)))
-						lrWarn.SetObservedTimestamp(pcommon.NewTimestampFromTime(spanStart.Add(500 * time.Millisecond)))
-						lrWarn.SetTraceID(traceID)
-						lrWarn.SetSpanID(rootSpanID)
-						lrWarn.SetSeverityNumber(plog.SeverityNumberWarn)
-						lrWarn.SetSeverityText("WARN")
-						lrWarn.Body().SetStr(fmt.Sprintf("Degraded downstream latency detected for %s (took >500ms)", svc.Name))
-					} else {
-						lr.SetSeverityNumber(plog.SeverityNumberInfo)
-						lr.SetSeverityText("INFO")
-						lr.Body().SetStr(fmt.Sprintf("HTTP POST /api/v1/%s completed with %d in %.2fms", svc.Name, httpStatus, float64(durationNano)/1e6))
-					}
-
-					// Add child span for multi-tier tracing
+					// Child Span
 					childSpan := ss.Spans().AppendEmpty()
-					childSpan.SetTraceID(traceID)
+					childSpan.SetTraceID(tid)
 					childSpan.SetSpanID(randomSpanID())
-					childSpan.SetParentSpanID(rootSpanID)
-					childSpan.SetName(fmt.Sprintf("%s.executeOperation", svc.Name))
-					childSpan.SetKind(ptrace.SpanKindInternal)
+					childSpan.SetParentSpanID(sid)
+					childSpan.SetName("DB " + svc.Name + ".query")
+					childSpan.SetKind(ptrace.SpanKindClient)
+
 					childSpanStart := spanStart.Add(time.Millisecond * 3)
 					childDurationNano := int64(float64(durationNano) * 0.75)
 					childSpan.SetStartTimestamp(pcommon.NewTimestampFromTime(childSpanStart))
@@ -242,14 +232,18 @@ func main() {
 			}
 
 			traceReq := ptraceotlp.NewExportRequestFromTraces(traces)
-			if _, err := traceClient.Export(ctx, traceReq); err != nil {
-				log.Printf("Warning: trace export failed: %v", err)
+			if pb, err := traceReq.MarshalProto(); err == nil {
+				if err := sendOTLP(ctx, httpClient, endpoint+"/v1/traces", pb); err != nil {
+					log.Printf("Warning: trace export failed: %v", err)
+				}
 			}
 			totalSpans += traces.SpanCount()
 
 			logReq := plogotlp.NewExportRequestFromLogs(logs)
-			if _, err := logClient.Export(ctx, logReq); err != nil {
-				log.Printf("Warning: log export failed: %v", err)
+			if pb, err := logReq.MarshalProto(); err == nil {
+				if err := sendOTLP(ctx, httpClient, endpoint+"/v1/logs", pb); err != nil {
+					log.Printf("Warning: log export failed: %v", err)
+				}
 			}
 			totalLogs += logs.LogRecordCount()
 
@@ -265,15 +259,14 @@ func main() {
 
 				ts := pcommon.NewTimestampFromTime(windowTime)
 
-				// Calculate CPU & Mem based on incident or normal load
 				cpuVal := svc.BaseCPU + (mathrand.Float64()-0.5)*0.15
 				memVal := svc.BaseMemMB + (mathrand.Float64()-0.5)*50.0
 				activeReqs := svc.BaseActiveReq + mathrand.Intn(15) - 7
 
 				if isIncidentWindow && (svc.Name == "payment-gateway" || svc.Name == "checkout-service") {
-					cpuVal = 0.94 + mathrand.Float64()*0.05 // 94% - 99% CPU spike during incident!
-					memVal *= 2.8                           // Memory leak / ballooning during incident!
-					activeReqs = 380 + mathrand.Intn(100)   // Connection backlog during incident!
+					cpuVal = 0.94 + mathrand.Float64()*0.05
+					memVal *= 2.8
+					activeReqs = 380 + mathrand.Intn(100)
 				}
 
 				// CPU Utilization (Gauge)
@@ -326,12 +319,14 @@ func main() {
 			}
 
 			metricReq := pmetricotlp.NewExportRequestFromMetrics(metrics)
-			if _, err := metricClient.Export(ctx, metricReq); err != nil {
-				log.Printf("Warning: metric export failed: %v", err)
+			if pb, err := metricReq.MarshalProto(); err == nil {
+				if err := sendOTLP(ctx, httpClient, endpoint+"/v1/metrics", pb); err != nil {
+					log.Printf("Warning: metric export failed: %v", err)
+				}
 			}
 			totalMetrics += metrics.DataPointCount()
 
-			time.Sleep(10 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 
 		if day%2 == 0 {
@@ -346,4 +341,3 @@ func main() {
 	fmt.Printf("=== Finished Ingestion ===\n")
 	fmt.Printf("Successfully generated %d spans, %d metric points, and %d log records across 14 days and 8 microservices!\n", totalSpans, totalMetrics, totalLogs)
 }
-

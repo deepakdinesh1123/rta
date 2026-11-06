@@ -11,8 +11,7 @@
   # https://devenv.sh/composing-using-imports/
   imports = [
     ./docs/devenv.nix
-    ./exporter/devenv.nix
-    ./collector/devenv.nix
+    ./backend/devenv.nix
     ./dashboard/devenv.nix
   ];
 

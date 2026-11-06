@@ -1,171 +1,108 @@
 # Configuration Specification
 
-## Exporter Configuration (`config.go`)
+## Backend Service Configuration
 
-The configuration struct for `parquetexporter` is declared using standard Collector `mapstructure` tags and implements `component.ConfigValidator`.
+The RTA backend service is configured via environment variables with safe development defaults.
 
 ```go
-package parquetexporter
+package config
 
-import (
-    "errors"
-    "time"
-    "go.opentelemetry.io/collector/component"
-    "go.opentelemetry.io/collector/exporter/exporterhelper"
-)
+import "time"
 
 type Config struct {
-    // SpoolDirectory is the local path where in-flight and durable WAL segments are written.
-    SpoolDirectory string `mapstructure:"spool_directory"`
+    // Server
+    Port         int           `env:"PORT" default:"8080"`
+    ReadTimeout  time.Duration `env:"READ_TIMEOUT" default:"15s"`
+    WriteTimeout time.Duration `env:"WRITE_TIMEOUT" default:"60s"`
+    IdleTimeout  time.Duration `env:"IDLE_TIMEOUT" default:"120s"`
 
-    // OutputDirectory is the destination path for finalized Parquet files.
-    OutputDirectory string `mapstructure:"output_directory"`
+    // Telemetry Engine & Storage
+    OutputDir   string `env:"OUTPUT_DIR" default:"output"`
+    SpoolDir    string `env:"SPOOL_DIR" default:"spool"`
+    Compression string `env:"PARQUET_COMPRESSION" default:"snappy"` // snappy, zstd, none
 
-    // MaxSegmentSizeBytes is the threshold size in bytes before rotating a spool segment.
-    MaxSegmentSizeBytes int64 `mapstructure:"max_segment_size_bytes"`
+    // S3 Object Storage
+    S3Endpoint       string `env:"S3_ENDPOINT" default:"http://127.0.0.1:8333"`
+    S3Bucket         string `env:"S3_BUCKET" default:"rta-telemetry"`
+    S3Region         string `env:"S3_REGION" default:"us-east-1"`
+    S3ForcePathStyle bool   `env:"S3_FORCE_PATH_STYLE" default:"true"`
+    S3AccessKey      string `env:"AWS_ACCESS_KEY_ID" default:""`
+    S3SecretKey      string `env:"AWS_SECRET_ACCESS_KEY" default:""`
 
-    // MaxSegmentDuration is the maximum duration a segment remains open before rotation.
-    MaxSegmentDuration time.Duration `mapstructure:"max_segment_duration"`
-
-    // MaxSegmentSpans is the maximum number of spans before rotating a spool segment.
-    MaxSegmentSpans int `mapstructure:"max_segment_spans"`
-
-    // Compression defines the Parquet compression codec: "snappy", "zstd", or "none".
-    Compression string `mapstructure:"compression"`
-
-    // Storage configures S3-compatible object storage uploading (SeaweedFS / AWS S3).
-    Storage StorageConfig `mapstructure:"storage"`
-
-    // QueueSettings defines Collector in-memory retry queue.
-    QueueSettings exporterhelper.QueueConfig `mapstructure:"sending_queue"`
-
-    // RetrySettings defines retry backoff timing.
-    RetrySettings exporterhelper.RetryConfig `mapstructure:"retry_on_failure"`
-
-    // TimeoutSettings defines request timeout.
-    TimeoutSettings exporterhelper.TimeoutConfig `mapstructure:"timeout"`
-}
-
-type StorageConfig struct {
-    // Enabled specifies whether to upload completed Parquet files to S3.
-    Enabled bool `mapstructure:"enabled"`
-
-    // Endpoint is the S3 API endpoint URL (e.g. http://127.0.0.1:8333 for SeaweedFS).
-    Endpoint string `mapstructure:"endpoint"`
-
-    // Bucket is the destination S3 bucket name.
-    Bucket string `mapstructure:"bucket"`
-
-    // Region is the S3 bucket region (default "us-east-1").
-    Region string `mapstructure:"region"`
-
-    // ForcePathStyle forces path-style S3 URLs (required for SeaweedFS and MinIO).
-    ForcePathStyle bool `mapstructure:"force_path_style"`
-
-    // Prefix is the key prefix for uploaded files (e.g. "traces/").
-    Prefix string `mapstructure:"prefix"`
-}
-
-func (c *Config) Validate() error {
-    if c.SpoolDirectory == "" {
-        return errors.New("spool_directory cannot be empty")
-    }
-    if c.OutputDirectory == "" {
-        return errors.New("output_directory cannot be empty")
-    }
-    if c.MaxSegmentSizeBytes <= 0 {
-        return errors.New("max_segment_size_bytes must be > 0")
-    }
-    if c.MaxSegmentDuration < 1*time.Second {
-        return errors.New("max_segment_duration must be at least 1s")
-    }
-    if c.Compression != "snappy" && c.Compression != "zstd" && c.Compression != "none" {
-        return errors.New("compression must be 'snappy', 'zstd', or 'none'")
-    }
-    return nil
+    // In-Memory Footer LRU Cache
+    FooterCacheCapacity int `env:"FOOTER_CACHE_CAPACITY" default:"512"`
 }
 ```
 
 ---
 
-## Collector Pipeline Configuration (`collector/config.yaml`)
+## Environment Variables Reference
 
-```yaml
-receivers:
-  otlp:
-    protocols:
-      grpc:
-        endpoint: 0.0.0.0:4317
-      http:
-        endpoint: 0.0.0.0:4318
-
-processors:
-  batch:
-    send_batch_size: 8192
-    timeout: 1s
-    send_batch_max_size: 16384
-
-exporters:
-  parquet:
-    spool_directory: /var/data/rta/spool
-    output_directory: /var/data/rta/output
-    max_segment_size_bytes: 33554432 # 32 MiB
-    max_segment_duration: 15s
-    max_segment_spans: 50000
-    compression: snappy
-    storage:
-      enabled: true
-      endpoint: http://127.0.0.1:8333 # Local SeaweedFS S3
-      bucket: rta-telemetry
-      region: us-east-1
-      force_path_style: true
-      prefix: ""
-    sending_queue:
-      enabled: true
-      num_consumers: 4
-      queue_size: 1000
-    retry_on_failure:
-      enabled: true
-      initial_interval: 1s
-      max_interval: 30s
-      max_elapsed_time: 5m
-
-service:
-  pipelines:
-    traces:
-      receivers: [otlp]
-      processors: [batch]
-      exporters: [parquet]
-    metrics:
-      receivers: [otlp]
-      processors: [batch]
-      exporters: [parquet]
-  telemetry:
-    logs:
-      level: info
-```
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `8080` | TCP port the HTTP backend listens on. |
+| `READ_TIMEOUT` | `15s` | Maximum duration for reading the entire request (including headers & body). |
+| `WRITE_TIMEOUT` | `60s` | Maximum duration before timing out writes of the response (supports streaming downloads). |
+| `IDLE_TIMEOUT` | `120s` | Maximum amount of time to wait for the next request when keep-alives are enabled. |
+| `OUTPUT_DIR` | `output` | Local staging and output root directory for Parquet files. |
+| `SPOOL_DIR` | `spool` | Local directory for append-only durable write-ahead log segments. |
+| `PARQUET_COMPRESSION` | `snappy` | Compression algorithm used when generating Parquet column chunks (`snappy`, `zstd`, `none`). |
+| `S3_ENDPOINT` | `http://127.0.0.1:8333` | S3-compatible API endpoint (e.g., SeaweedFS, MinIO, or AWS S3). |
+| `S3_BUCKET` | `rta-telemetry` | Destination bucket name in S3. |
+| `S3_REGION` | `us-east-1` | S3 region identifier. |
+| `S3_FORCE_PATH_STYLE`| `true` | Must be `true` for SeaweedFS, MinIO, or local emulation. |
+| `AWS_ACCESS_KEY_ID` | `""` | Optional access key for authenticated S3 endpoints. |
+| `AWS_SECRET_ACCESS_KEY`| `""` | Optional secret key for authenticated S3 endpoints. |
+| `DB_DRIVER` | `sqlite` | Database catalog driver (`sqlite` or `postgres`). |
+| `DB_DSN` | `data/rta.db` | Database file path or connection string. |
+| `FOOTER_CACHE_CAPACITY`| `512` | Maximum number of Parquet file footers held in RAM LRU cache. |
 
 ---
 
-## Collector Builder Manifest (`collector/builder-config.yaml`)
+## Docker Compose Configuration
 
-Used by the OpenTelemetry Collector Builder (`ocb`) to assemble the custom distribution:
+The unified deployment is defined in `docker-compose.yml`:
 
 ```yaml
-dist:
-  name: rta-collector
-  description: OpenTelemetry Collector with Parquet Exporter
-  output_path: ./dist
-  otelcol_version: 0.119.0
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: "server -s3 -dir=/data -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json"
+    ports:
+      - "8333:8333" # S3 API
+      - "8888:8888" # Filer UI & HTTP
+      - "9333:9333" # Master
+    volumes:
+      - seaweed_data:/data
 
-receivers:
-  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.119.0
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8080:8080" # Backend API & Storage Proxy
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8080
+      - DB_DRIVER=sqlite
+      - DB_DSN=/data/rta.db
+      - S3_ENDPOINT=http://seaweedfs:8333
+      - S3_BUCKET=rta-telemetry
+      - S3_REGION=us-east-1
+      - S3_FORCE_PATH_STYLE=true
+      - AWS_ACCESS_KEY_ID=any
+      - AWS_SECRET_ACCESS_KEY=any
+    volumes:
+      - backend_data:/data
+    depends_on:
+      - seaweedfs
 
-processors:
-  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.119.0
-
-exporters:
-  - gomod: github.com/deepakdinesh1123/rta/parquetexporter v0.1.0
-    path: ../exporter/parquetexporter
+  dashboard:
+    build:
+      context: dashboard
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
 ```
-

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { dbClient } from '../../db/mosaic';
 import { queries, TimeRangeFilter } from '../../db/queries';
+import { resolveStorageUrls } from '../../db/sources';
 import { MetricTimeSeries } from './MetricTimeSeries';
 import {
   Activity,
@@ -13,10 +14,11 @@ import {
 } from 'lucide-react';
 
 interface MetricsExplorerProps {
+  endpoint?: string;
   services: string[];
   selectedService: string;
   onServiceChange: (service: string) => void;
-  bucket: string;
+  bucket?: string;
   timeFilter?: TimeRangeFilter;
   refreshTrigger: number;
 }
@@ -28,10 +30,10 @@ interface MetricMeta {
 }
 
 export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
+  endpoint,
   services,
   selectedService,
   onServiceChange,
-  bucket,
   timeFilter,
   refreshTrigger,
 }) => {
@@ -44,7 +46,14 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
   // Load available metrics
   const loadMetricList = async () => {
     try {
-      const sql = queries.fetchMetricNames(selectedService, timeFilter, bucket);
+      const urls = await resolveStorageUrls('metrics', endpoint || '', timeFilter, selectedService);
+      if (urls.length === 0) {
+        setMetricList([]);
+        setSelectedMetric('');
+        setSeriesData([]);
+        return;
+      }
+      const sql = queries.fetchMetricNames(selectedService, timeFilter, urls);
       const res = await dbClient.query<MetricMeta>(sql);
       setMetricList(res.rows);
       if (
@@ -63,7 +72,12 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
     if (!selectedMetric) return;
     setIsLoading(true);
     try {
-      const sql = queries.fetchMetricSeries(selectedMetric, selectedService, timeFilter, bucket);
+      const urls = await resolveStorageUrls('metrics', endpoint || '', timeFilter, selectedService);
+      if (urls.length === 0) {
+        setSeriesData([]);
+        return;
+      }
+      const sql = queries.fetchMetricSeries(selectedMetric, selectedService, timeFilter, urls);
       const res = await dbClient.query(sql);
       setSeriesData(res.rows);
     } catch (err) {
@@ -75,11 +89,11 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
 
   useEffect(() => {
     loadMetricList();
-  }, [selectedService, timeFilter, bucket, refreshTrigger]);
+  }, [endpoint, selectedService, timeFilter, refreshTrigger]);
 
   useEffect(() => {
     loadSeries();
-  }, [selectedMetric, selectedService, timeFilter, bucket, refreshTrigger]);
+  }, [endpoint, selectedMetric, selectedService, timeFilter, refreshTrigger]);
 
   const filteredMetrics = metricList.filter((m) =>
     m.metric_name.toLowerCase().includes(searchTerm.toLowerCase())

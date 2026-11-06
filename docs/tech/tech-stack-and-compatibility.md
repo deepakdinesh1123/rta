@@ -4,30 +4,26 @@
 
 | Technology | Role | Version Line | Notes |
 | :--- | :--- | :--- | :--- |
-| **Go** | Primary Language | `1.23+` (1.24/1.25 supported) | Modern standard library, context, iterators. |
-| **OpenTelemetry Collector** | Core Pipeline Framework | `v0.119.0` (or latest stable v0.120+) | `go.opentelemetry.io/collector/*` modules. |
-| **OCB (Collector Builder)** | Custom Binary Builder | `v0.119.0+` | Compiles receiver, batch processor, and custom exporter into a single binary. |
+| **Go** | Primary Language | `1.26+` | Modern standard library, context, iterators. |
+| **Go Chi** | HTTP Router & Middleware | `v5.2+` | High-performance, lightweight, idiomatic HTTP router. |
+| **OpenAPI / oapi-codegen** | API Contract & Code Generation | `v2.5+` | Contract-first API generation from `api/openapi.yaml`. |
+| **pdata** | OpenTelemetry Data Model | `v1.26.0` | Standard `go.opentelemetry.io/collector/pdata` Protobuf and JSON deserialization. |
 | **Apache Arrow Go** | In-Memory Columnar Engine | `github.com/apache/arrow-go/v18` | Use official v18 module; avoid deprecated `arrow/go/vXX` paths. |
 | **Parquet Engine** | Columnar On-Disk Format | `apache-arrow-go/v18/parquet/pqarrow` | Native Arrow RecordBatch to Parquet file writer. |
 | **DuckDB CLI** | Validation Engine | `v1.1.0+` | Direct verification of output `.parquet` files. |
+| **DuckDB-Wasm** | In-Browser Query Engine | `v1.29+` | Zero-copy SQL execution in client browser over HTTP byte-range requests. |
 | **SeaweedFS** | Local S3 Emulation | `v3.80+` | Recommended local S3 test store; Apache-2.0, HTTP range request support. |
-| **RustFS** | Alternative S3 Store | Latest | Modern Rust-based S3 engine; Apache-2.0 alternative for evaluation. |
-| **telemetrygen** | Trace Workload Generator | `go.opentelemetry.io/collector/cmd/telemetrygen` | Standard trace generation tool for verification and load tests. |
-| **devenv / Nix** | Hermetic Development Env | `devenv 2.3.1+` | Provisions Go, DuckDB, linters, and tools hermetically. |
+| **telemetrygen** | Synthetic Workload Generator | Custom `cmd/telemetrygen` | Streams realistic traces, metrics, and logs to `http://127.0.0.1:8080/v1/*`. |
+| **devenv / Nix** | Hermetic Development Env | `devenv 2.3.1+` | Provisions Go, oapi-codegen, DuckDB, linters, and tools hermetically. |
 
 ---
 
-## Pinned Collector Dependencies
+## Pinned OpenTelemetry Dependencies
 
-To prevent dependency version mismatches, all `go.opentelemetry.io/collector` dependencies must remain pinned on the exact same release line:
+To prevent dependency version mismatches, all `go.opentelemetry.io/collector/pdata` dependencies remain pinned on the exact same release line:
 
 ```text
-go.opentelemetry.io/collector/component v0.119.0
-go.opentelemetry.io/collector/consumer v0.119.0
-go.opentelemetry.io/collector/exporter v0.119.0
-go.opentelemetry.io/collector/exporter/exporterhelper v0.119.0
-go.opentelemetry.io/collector/pdata v1.25.0
-go.opentelemetry.io/collector/confmap v1.25.0
+go.opentelemetry.io/collector/pdata v1.26.0
 ```
 
 ---
@@ -56,8 +52,9 @@ The project uses `devenv` (built on Nix) to provide a reproducible local develop
 
 ### Key Tools Provided:
 - `go`: Go compiler and toolchain.
+- `oapi-codegen`: OpenAPI 3.1 Go code generator.
 - `duckdb`: Command-line SQL client for Parquet inspection.
-- `seaweedfs`: Fast local S3-compatible daemon (`weed server -s3`) for Phase 5 & 6 testing.
+- `seaweedfs`: Fast local S3-compatible daemon (`weed server -s3`) for testing.
 - `golangci-lint`: Static code analysis and style enforcement.
 - `gopls`: Language server protocol for IDE integration.
 
@@ -72,4 +69,3 @@ devenv tasks run check:all
 # Run documentation server with hot reloading
 devenv tasks run docs:serve
 ```
-

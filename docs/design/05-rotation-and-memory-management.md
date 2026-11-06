@@ -48,8 +48,8 @@ The exporter operates under strict memory bounds. No unbounded buffers or gorout
 
 ```mermaid
 flowchart TD
-    OTLP["OTLP Ingestion Stream"] --> CollectorQueue["Collector Bounded Queue\n(exporterhelper.QueueSettings)"]
-    CollectorQueue -->|Batch (Worker Pool)| ExporterWrite["Exporter Append & Sync"]
+    OTLP["OTLP Ingestion Stream"] --> IngestBuffer["Backend Bounded Ingest Buffer"]
+    IngestBuffer -->|Batch (Worker Pool)| ExporterWrite["Exporter Append & Sync"]
     
     subgraph MemoryGuard ["Memory Guard & Backpressure"]
         ExporterWrite --> CheckSpoolBacklog{"Pending .spool backlog > Max Limit?"}
@@ -57,31 +57,31 @@ flowchart TD
         CheckSpoolBacklog -- No --> AppendSpool["Write to Active Spool"]
     end
 
-    Backpressure -->|Upstream Cascade| CollectorQueue
-    CollectorQueue -->|Queue Full| OTLP
+    Backpressure -->|Upstream Cascade| IngestBuffer
+    IngestBuffer -->|Buffer Full| OTLP
 ```
 
 ### Upstream Backpressure Cascade:
-1. **Spool Backlog Limit**: If the background worker falls behind and uncompressed `.spool` files exceed a configurable threshold (e.g., 500 files or 10 GB), `ConsumeTraces` returns a transient retryable error.
-2. **Collector Queue Full**: Upstream `exporterhelper` queue fills up.
-3. **HTTP 429 / gRPC ResourceExhausted**: The OTLP receiver returns rate-limit or retry codes to the client application or telemetrygen generator.
+1. **Spool Backlog Limit**: If the background worker falls behind and uncompressed `.spool` files exceed a configurable threshold (e.g., 500 files or 10 GB), ingestion returns a transient retryable error (HTTP 503 / 429).
+2. **Backend Buffer Full**: The internal bounded channel or worker pool fills up.
+3. **HTTP 429 / 503**: The OTLP ingestion handler returns rate-limit or retry codes to the client application or telemetry generator.
 4. **Zero Silent Dropping**: Telemetry is never dropped silently in memory. The client is explicitly informed to back off.
 
 ---
 
 ## Graceful Shutdown Protocol
 
-When the Collector receives `SIGTERM` or `SIGINT`:
+When the backend service receives `SIGTERM` or `SIGINT`:
 
 ```mermaid
 sequenceDiagram
-    participant Host as Collector Engine
-    participant Exp as parquetexporter
+    participant Host as OS Process Supervisor
+    participant Exp as Backend Ingestion Engine
     participant Spool as Spool File
     participant Worker as Rotation Worker
 
     Host->>Exp: Shutdown(ctx with timeout, e.g. 30s)
-    Exp->>Exp: Set draining state = true (Reject new ConsumeTraces)
+    Exp->>Exp: Set draining state = true (Reject new /v1/* requests)
     
     Note over Exp,Spool: Flush Active Spool
     Exp->>Spool: Flush active in-flight buffer

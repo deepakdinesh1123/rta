@@ -71,7 +71,7 @@ Batches are appended sequentially as framed records:
 2. **Buffer Framing**: The 16-byte frame header is constructed with length and CRC32.
 3. **Write**: The frame header and payload are written to the file descriptor sequentially.
 4. **Sync**: `file.Sync()` (`fsync(2)`) is called to flush OS kernel write buffers to disk hardware.
-5. **Acknowledge**: Upon successful return of `file.Sync()`, the Collector exporter acknowledges export success.
+5. **Acknowledge**: Upon successful return of `file.Sync()`, the backend service acknowledges ingestion success.
 
 ---
 

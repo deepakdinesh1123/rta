@@ -2,81 +2,85 @@
 
 ## Mission
 
-The primary mission is to build a self-hostable observability data pipeline implemented as a custom **Go OpenTelemetry Collector exporter for traces and metrics**. The exporter ingests OpenTelemetry trace data (`ptrace.Traces`) and metric data (`pmetric.Metrics`) via the standard OTLP receiver, enforces crash-consistent durability, and writes immutable, analytical Parquet files suitable for local querying and downstream object storage. Logs are intentionally deferred to a future milestone.
+The primary mission is to build a self-hostable observability data pipeline implemented as a unified **Go Backend Service for OpenTelemetry traces, metrics, and logs**. The backend directly ingests standard OTLP HTTP data (`/v1/traces`, `/v1/metrics`, `/v1/logs`), enforces crash-consistent durability, writes immutable columnar Parquet files suitable for local querying and downstream object storage, and serves an authenticated streaming byte-range storage proxy with in-memory footer caching for zero-copy DuckDB analysis.
 
-OpenObserve's ingestion and storage lifecycle serves as our architectural reference—specifically its pattern of durable append-only ingestion, decoupled analytical file formation, and immutable storage—without requiring its distributed infrastructure.
+OpenObserve's ingestion and storage lifecycle serves as our architectural reference—specifically its pattern of durable append-only ingestion, direct OTLP HTTP intake, decoupled analytical file formation, and immutable storage—without requiring its distributed infrastructure.
 
 ---
 
 ## Product Principles
 
-1. **Traces & Metrics First**: Focus exclusively on high-performance traces and metrics initially; logs are deferred for later.
-2. **Local and Single-Process MVP**: No external queues (NATS/Kafka), databases (PostgreSQL), distributed workers, or Kubernetes dependencies in the MVP.
-3. **Standard OpenTelemetry Integration**: Native compatibility with the standard OTLP receiver and batch processor. Applications send standard OTLP/gRPC or OTLP/HTTP.
-4. **Immutable Analytical Parquet Files**: Parquet files are written once, closed, synced, and atomically renamed. Never mutate completed files.
-5. **Correctness and Durability over Premature Throughput**: Telemetry is never acknowledged to the client until it is durably committed to non-volatile storage.
-6. **No Phantom Exactly-Once Claims**: Design for recoverable at-least-once delivery; clearly define and test deduplication mechanisms and duplicate windows.
-7. **Empirical Benchmarking**: Baseline and benchmark each release recording workload, hardware, throughput, memory, file counts, and dropped/duplicated records.
-8. **Decoupled Analytics**: Validate output using DuckDB CLI first before integrating browser-side querying (DuckDB-Wasm).
+1. **Unified Signals**: Native support for traces, metrics, and logs in columnar Parquet format using standard OpenTelemetry schemas.
+2. **Local and Single-Process Architecture**: Ingestion receiver, Parquet engine, durable spool, storage uploader, and query proxy in a single Go binary. No Kafka, Zookeeper, or JVM overhead.
+3. **Standard OpenTelemetry Integration**: Native compatibility with standard OTLP HTTP exporters (Protobuf and JSON). Applications send directly to `:8080/v1/traces`, `:8080/v1/metrics`, and `:8080/v1/logs`.
+4. **Immutable Analytical Parquet Files**: Parquet files are written once, closed, synced, and atomically renamed. Completed files are never mutated.
+5. **Correctness and Durability over Premature Throughput**: Telemetry is acknowledged only after being durably committed to non-volatile storage.
+6. **No Phantom Exactly-Once Claims**: Designed for recoverable at-least-once delivery; idempotency handled via trace/span IDs and metric series timestamps.
+7. **Zero Pre-Signed Direct S3 URLs**: Storage is strictly private. Client queries (DuckDB-Wasm and DuckDB CLI) route through the streaming byte-range storage proxy with in-memory Parquet footer caching.
+8. **Decoupled Analytics**: Zero-copy SQL execution via DuckDB CLI and in-browser DuckDB-Wasm.
 
 ---
 
-## Architecture Diagrams
-
-### MVP Ingestion & Storage Pipeline
+## Architecture Diagram
 
 ```mermaid
 flowchart TD
     subgraph Client ["Client Layer"]
-        App["Application / telemetrygen\n(Traces & Metrics)"]
+        App["Application / telemetrygen\n(Traces, Metrics, Logs)"]
     end
 
-    subgraph Collector ["OpenTelemetry Collector Process"]
-        Recv["OTLP Receiver\n(:4317 gRPC / :4318 HTTP)"]
-        BatchTraces["Batch Processor (Traces)"]
-        BatchMetrics["Batch Processor (Metrics)"]
-        Exp["Custom Parquet Exporter\n(parquetexporter)"]
+    subgraph Backend ["RTA Go Backend Service (rta-backend)"]
+        Router["Go Chi Router & Middlewares\n(:8080)"]
         
-        subgraph ExporterInternal ["Exporter Internals"]
+        subgraph IngestPlane ["Ingestion Plane"]
+            OTLPRcv["OTLP HTTP Handlers\n(/v1/traces, /v1/metrics, /v1/logs)"]
             SpoolWriter["Spool / WAL Writer\n(FS Flush + Sync)"]
-            Worker["Rotation & Parquet Worker\n(Background Goroutine)"]
+            ArrowEngine["Arrow Go v18 Normalizer\n(Traces, Metrics, Logs)"]
+            ParquetWriter["Atomic Parquet Writer\n(Staging -> Sync -> Rename)"]
+            S3Uploader["S3 Streaming Uploader"]
+        end
+
+        subgraph QueryPlane ["Query & Storage Proxy Plane"]
+            ManifestAPI["Query Manifest Provider\n(/api/v1/query/manifest)"]
+            FooterCache["Parquet Footer LRU Cache\n(In-Memory RAM)"]
+            StorageProxy["Streaming Byte-Range Proxy\n(/api/v1/storage/*)"]
         end
     end
 
     subgraph LocalStorage ["Local Persistent Storage"]
         SpoolDir["Spool Directory\n(/spool/*.spool)"]
-        TempParquet["Staging Directory\n(/active/*.tmp.parquet)"]
-        FinalTraces["Traces Staging\n(/output/traces/*.parquet)"]
-        FinalMetrics["Metrics Staging\n(/output/metrics/*.parquet)"]
+        TempParquet["Staging Directory\n(/output/.staging/*.tmp.parquet)"]
+        FinalParquet["Output Directory\n(/output/{signal}/*.parquet)"]
     end
 
     subgraph ObjectStorage ["Object Storage (Local SeaweedFS / S3)"]
-        S3Bucket["s3://rta-telemetry/\n(traces/ & metrics/)"]
+        S3Bucket["s3://rta-telemetry/\n(traces/, metrics/, logs/)"]
     end
 
-    subgraph QueryLayer ["Validation & Benchmark Query"]
-        DuckDB["DuckDB CLI / Wasm\n(httpfs S3 Range Queries)"]
+    subgraph FrontendQuery ["Analysis & Dashboard Layer"]
+        DuckDBCLI["DuckDB CLI"]
+        Dashboard["Web Dashboard\n(DuckDB-Wasm)"]
     end
 
-    App -->|OTLP/gRPC| Recv
-    Recv --> BatchTraces
-    Recv --> BatchMetrics
-    BatchTraces --> Exp
-    BatchMetrics --> Exp
-    Exp --> SpoolWriter
+    App -->|OTLP HTTP Protobuf/JSON| Router
+    Router --> OTLPRcv
+    OTLPRcv --> SpoolWriter
     SpoolWriter -->|1. Write + Sync| SpoolDir
-    SpoolWriter -->|2. Durable Ack| Exp
+    SpoolWriter -->|2. Durable Ack| OTLPRcv
     
-    Worker -->|3. Read completed spool| SpoolDir
-    Worker -->|4. Build Arrow Batch & Write| TempParquet
-    Worker -->|5. Flush + Sync + Atomic Rename| FinalTraces
-    Worker -->|5. Flush + Sync + Atomic Rename| FinalMetrics
-    Worker -->|6. Checkpoint / Retire Spool| SpoolDir
-    
-    FinalTraces -->|7. Upload| S3Bucket
-    FinalMetrics -->|7. Upload| S3Bucket
+    SpoolWriter --> ArrowEngine
+    ArrowEngine --> ParquetWriter
+    ParquetWriter -->|3. Write| TempParquet
+    ParquetWriter -->|4. Sync + Atomic Rename| FinalParquet
+    FinalParquet -->|5. Upload| S3Uploader
+    S3Uploader -->|6. PUT S3| S3Bucket
 
-    S3Bucket -.->|HTTP Range Reads| DuckDB
+    Dashboard -->|POST /api/v1/query/manifest| ManifestAPI
+    Dashboard -->|Range GET /api/v1/storage/*| StorageProxy
+    DuckDBCLI -->|Range GET /api/v1/storage/*| StorageProxy
+
+    StorageProxy -->|Check Footer| FooterCache
+    StorageProxy -->|Range GET S3| S3Bucket
 ```
 
 ---
@@ -85,20 +89,20 @@ flowchart TD
 
 | Component | Responsibility | Failure Domain |
 | :--- | :--- | :--- |
-| **OTLP Receiver** | Standard OTel gRPC/HTTP endpoint receiving `ptrace.Traces`. | Unauthenticated or malformed payloads rejected immediately. |
-| **Batch Processor** | Standard Collector component aggregating spans by size/timeout. | Buffered in memory; backpressure applied if downstream stalls. |
-| **`parquetexporter`** | Custom Collector traces exporter plugin. | Validates config, translates batches, drives spool persistence. |
-| **Spool / WAL** | Append-only disk spool file storing serialized trace batches. | fsync boundary: ensures durability before export acknowledgment. |
-| **Rotation Worker** | Background worker reading closed spool segments and writing Parquet. | Decouples I/O-heavy columnar encoding from ingestion path. |
-| **Arrow/Parquet Engine**| Apache Arrow Go (`arrow-go/v18`) converting rows to columnar Parquet. | Enforces fixed schema, UTC nanosecond timestamps, and compression. |
-| **Atomic Publisher** | Atomically moves `.tmp.parquet` to final `.parquet` via filesystem rename. | Guarantees query engine never reads partially written files. |
+| **OTLP Ingestion Handlers** | High-throughput HTTP endpoints (`/v1/*`) parsing Protobuf & JSON. | Malformed payloads rejected immediately with HTTP 400. |
+| **Spool / WAL** | Append-only disk spool file storing serialized batches. | fsync boundary: ensures durability before export acknowledgment. |
+| **Arrow/Parquet Engine**| Apache Arrow Go (`arrow-go/v18`) converting telemetry into columnar Parquet. | Enforces schema validation, UTC nanosecond timestamps, and Snappy compression. |
+| **Atomic Publisher** | Atomically moves `.tmp.parquet` to final partition path via filesystem rename. | Guarantees query engine never reads partially written files. |
+| **S3 Streaming Uploader** | Streams completed Parquet files to SeaweedFS or AWS S3. | Network retry with backoff; WAL protects uncommitted files. |
+| **Footer LRU Cache** | Caches Parquet file footers (metadata & schema) in RAM. | High cache hit rate (>90%) for DuckDB range queries; bounded memory. |
+| **Storage Proxy** | Authenticated streaming byte-range proxy (`/api/v1/storage/*`). | Strict private S3 security boundary; handles HTTP 206 Partial Content. |
+| **Manifest Provider** | Resolves time-partitioned Parquet files for query planning (`/api/v1/query/manifest`). | Prunes partitions based on query time window and service filters. |
 
 ---
 
 ## System Boundaries and Assumptions
 
 1. **Filesystem Atomicity**: The operating system supports atomic `rename()` operations within the same filesystem mount for both spool files and Parquet files.
-2. **Crash Consistency**: The process or host may terminate abruptly (SIGKILL, power failure) at any moment. Startup reconciliation safely restarts from durable spools.
-3. **Memory Limits**: Memory is strictly bounded. Backpressure cascades upstream to prevent collector Out-Of-Memory (OOM) errors under sustained load.
-4. **Data Mutability**: Completed Parquet files are strictly immutable. Downstream compaction or cloud replication always produces new files.
-
+2. **Crash Consistency**: The process or host may terminate abruptly (SIGKILL, power failure) at any moment. Startup reconciliation safely recovers from durable spools.
+3. **Decoupled Planes**: Query plane and ingestion plane are decoupled. Slow queries or network hiccups reading S3 never stall or crash incoming telemetry ingestion.
+4. **Data Mutability**: Completed Parquet files are strictly immutable. Downstream compaction produces new files.

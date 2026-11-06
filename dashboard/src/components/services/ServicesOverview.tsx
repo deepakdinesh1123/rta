@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { dbClient } from '../../db/mosaic';
 import { queries, TimeRangeFilter } from '../../db/queries';
+import { resolveStorageUrls } from '../../db/sources';
 import {
   Server,
   Activity,
@@ -27,7 +28,8 @@ interface ServiceRED {
 }
 
 interface ServicesOverviewProps {
-  bucket: string;
+  endpoint?: string;
+  bucket?: string;
   timeFilter?: TimeRangeFilter;
   onNavigateToTraces: (service: string) => void;
   onNavigateToMetrics: (service: string) => void;
@@ -35,7 +37,7 @@ interface ServicesOverviewProps {
 }
 
 export const ServicesOverview: React.FC<ServicesOverviewProps> = ({
-  bucket,
+  endpoint = 'http://127.0.0.1:8080',
   timeFilter,
   onNavigateToTraces,
   onNavigateToMetrics,
@@ -48,7 +50,12 @@ export const ServicesOverview: React.FC<ServicesOverviewProps> = ({
   const loadServicesRED = async () => {
     setIsLoading(true);
     try {
-      const sql = queries.fetchServicesRED(timeFilter, bucket);
+      const urls = await resolveStorageUrls('traces', endpoint, timeFilter);
+      if (urls.length === 0) {
+        setServices([]);
+        return;
+      }
+      const sql = queries.fetchServicesRED(timeFilter, urls);
       const res = await dbClient.query<ServiceRED>(sql);
       setServices(res.rows);
     } catch (err) {
@@ -60,7 +67,7 @@ export const ServicesOverview: React.FC<ServicesOverviewProps> = ({
 
   useEffect(() => {
     loadServicesRED();
-  }, [bucket, refreshTrigger, timeFilter]);
+  }, [endpoint, refreshTrigger, timeFilter]);
 
   const filteredServices = services.filter((s) =>
     s.service_name.toLowerCase().includes(searchTerm.toLowerCase())

@@ -1,3 +1,5 @@
+import { DEFAULT_BACKEND_URL } from '../config';
+
 export type TimeRangePreset = '15m' | '1h' | '2h' | '6h' | '24h' | '7d' | '14d' | 'all' | 'custom';
 
 export interface TimeRangeFilter {
@@ -14,6 +16,25 @@ export interface QueryFilters {
   minDurationMs?: number;
   maxDurationMs?: number;
   limit?: number;
+}
+
+export type ParquetSource = string | string[];
+
+/**
+ * Builds DuckDB read_parquet SQL expression from proxy URL(s).
+ */
+export function toReadParquetSql(source: ParquetSource, defaultSignal = 'traces'): string {
+  if (Array.isArray(source)) {
+    if (source.length === 0) {
+      // Stub fallback if empty array is passed
+      return `read_parquet('${DEFAULT_BACKEND_URL}/api/v1/storage/${defaultSignal}/*.parquet')`;
+    }
+    if (source.length === 1) {
+      return `read_parquet('${source[0]}')`;
+    }
+    return `read_parquet(${JSON.stringify(source)})`;
+  }
+  return `read_parquet('${source}')`;
 }
 
 export function buildTimeWhereClause(
@@ -52,21 +73,8 @@ export function buildTimeWhereClause(
 }
 
 export const queries = {
-  // Discover distinct services across traces, metrics, and logs
-  fetchServices: (bucket = 'rta-telemetry') => `
-    SELECT DISTINCT service_name 
-    FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
-    UNION
-    SELECT DISTINCT service_name 
-    FROM read_parquet('s3://${bucket}/metrics/**/*.parquet')
-    UNION
-    SELECT DISTINCT service_name 
-    FROM read_parquet('s3://${bucket}/logs/**/*.parquet')
-    ORDER BY service_name ASC;
-  `,
-
   // System overview high-level stats
-  fetchSystemStats: (timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchSystemStats: (timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const timeClause = buildTimeWhereClause(timeFilter, 'start_time_unix_nano');
     const whereStr = timeClause ? `WHERE ${timeClause}` : '';
     return `
@@ -80,13 +88,13 @@ export const queries = {
         round(quantile_cont(duration_nano, 0.95) / 1000000.0, 2) AS p95_ms,
         round(quantile_cont(duration_nano, 0.99) / 1000000.0, 2) AS p99_ms,
         round(max(duration_nano) / 1000000.0, 2) AS max_duration_ms
-      FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'traces')}
       ${whereStr};
     `;
   },
 
   // APM RED Metrics per service (Rate, Errors, Duration)
-  fetchServicesRED: (timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchServicesRED: (timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const timeClause = buildTimeWhereClause(timeFilter, 'start_time_unix_nano');
     const whereStr = timeClause ? `WHERE ${timeClause}` : '';
     return `
@@ -100,7 +108,7 @@ export const queries = {
         round(quantile_cont(duration_nano, 0.95) / 1000000.0, 2) AS p95_ms,
         round(quantile_cont(duration_nano, 0.99) / 1000000.0, 2) AS p99_ms,
         round(max(duration_nano) / 1000000.0, 2) AS max_duration_ms
-      FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'traces')}
       ${whereStr}
       GROUP BY service_name
       ORDER BY total_spans DESC;
@@ -108,7 +116,7 @@ export const queries = {
   },
 
   // Throughput and error rate time bucketed for dashboard charts
-  fetchThroughputTimeline: (service = 'ALL', timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchThroughputTimeline: (service = 'ALL', timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const whereClauses: string[] = [];
     if (service && service !== 'ALL') {
       whereClauses.push(`service_name = '${service}'`);
@@ -134,7 +142,7 @@ export const queries = {
         count(CASE WHEN status_code = 'ERROR' THEN 1 END) AS error_count,
         round(avg(duration_nano) / 1000000.0, 2) AS avg_duration_ms,
         round(max(duration_nano) / 1000000.0, 2) AS max_duration_ms
-      FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'traces')}
       ${whereStr}
       GROUP BY 1, 2
       ORDER BY 1 ASC
@@ -143,7 +151,7 @@ export const queries = {
   },
 
   // Top operations ranking
-  fetchTopOperations: (service = 'ALL', timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchTopOperations: (service = 'ALL', timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const whereClauses: string[] = [];
     if (service && service !== 'ALL') {
       whereClauses.push(`service_name = '${service}'`);
@@ -163,7 +171,7 @@ export const queries = {
         round(quantile_cont(duration_nano, 0.95) / 1000000.0, 2) AS p95_duration_ms,
         round(max(duration_nano) / 1000000.0, 2) AS max_duration_ms,
         count(CASE WHEN status_code = 'ERROR' THEN 1 END) AS error_count
-      FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'traces')}
       ${whereStr}
       GROUP BY span_name, service_name
       ORDER BY max_duration_ms DESC, call_count DESC
@@ -172,7 +180,7 @@ export const queries = {
   },
 
   // Fetch summary trace list with rich filters
-  fetchTraceSummaries: (filters: QueryFilters = {}, timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchTraceSummaries: (filters: QueryFilters = {}, timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const whereClauses = ["1=1"];
 
     if (filters.service && filters.service !== 'ALL') {
@@ -217,7 +225,7 @@ export const queries = {
         max(duration_nano) / 1000000.0 AS duration_ms,
         count(*) AS span_count,
         bool_or(status_code = 'ERROR') AS has_error
-      FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'traces')}
       WHERE ${whereStr}
       GROUP BY trace_id, service_name, span_name
       ORDER BY duration_ms DESC, start_time_nano DESC
@@ -226,7 +234,7 @@ export const queries = {
   },
 
   // Fetch all spans for a specific trace waterfall
-  fetchTraceSpans: (traceId: string, bucket = 'rta-telemetry') => `
+  fetchTraceSpans: (traceId: string, source: ParquetSource = []) => `
     SELECT 
       schema_version,
       trace_id,
@@ -247,13 +255,13 @@ export const queries = {
       links_json,
       scope_name,
       scope_version
-    FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+    FROM ${toReadParquetSql(source, 'traces')}
     WHERE trace_id = '${traceId}'
     ORDER BY start_time_unix_nano ASC;
   `,
 
   // Fetch duration distribution for histogram with discrete logarithmic APM buckets
-  fetchLatencyDistribution: (service = 'ALL', timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchLatencyDistribution: (service = 'ALL', timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const whereClauses: string[] = [];
     if (service && service !== 'ALL') {
       whereClauses.push(`service_name = '${service}'`);
@@ -324,7 +332,7 @@ export const queries = {
         END AS max_ms,
         status_code,
         count(*) AS count
-      FROM read_parquet('s3://${bucket}/traces/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'traces')}
       ${whereStr}
       GROUP BY 1, 2, 3, 4, 5
       ORDER BY bucket_order ASC, status_code ASC;
@@ -332,7 +340,7 @@ export const queries = {
   },
 
   // Fetch all available metric names
-  fetchMetricNames: (service = 'ALL', timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchMetricNames: (service = 'ALL', timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const whereClauses: string[] = [];
     if (service && service !== 'ALL') {
       whereClauses.push(`service_name = '${service}'`);
@@ -348,14 +356,14 @@ export const queries = {
         metric_name,
         metric_type,
         metric_unit
-      FROM read_parquet('s3://${bucket}/metrics/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'metrics')}
       ${whereStr}
       ORDER BY metric_name ASC;
     `;
   },
 
   // Fetch time-series data for a metric
-  fetchMetricSeries: (metricName: string, service = 'ALL', timeFilter?: TimeRangeFilter, bucket = 'rta-telemetry') => {
+  fetchMetricSeries: (metricName: string, service = 'ALL', timeFilter?: TimeRangeFilter, source: ParquetSource = []) => {
     const whereClauses = [`metric_name = '${metricName}'`];
     if (service && service !== 'ALL') {
       whereClauses.push(`service_name = '${service}'`);
@@ -378,7 +386,7 @@ export const queries = {
         epoch(time_bucket(${bucketInterval}, to_timestamp(time_unix_nano / 1000000000.0))) * 1000 AS timestamp_ms,
         service_name,
         round(avg(coalesce(value_double, cast(value_int AS DOUBLE), histogram_sum, 0.0)), 2) AS value
-      FROM read_parquet('s3://${bucket}/metrics/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'metrics')}
       WHERE ${whereStr}
       GROUP BY 1, 2
       ORDER BY timestamp_ms ASC
@@ -390,7 +398,7 @@ export const queries = {
   fetchLogSummaries: (
     filters: { service?: string; severity?: string; search?: string; traceId?: string; limit?: number } = {},
     timeFilter?: TimeRangeFilter,
-    bucket = 'rta-telemetry'
+    source: ParquetSource = []
   ) => {
     const whereClauses = ["1=1"];
 
@@ -431,7 +439,7 @@ export const queries = {
         span_id,
         log_attributes_json,
         resource_attributes_json
-      FROM read_parquet('s3://${bucket}/logs/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'logs')}
       WHERE ${whereClauses.join(' AND ')}
       ORDER BY timestamp_unix_nano DESC
       LIMIT ${limit};
@@ -442,7 +450,7 @@ export const queries = {
   fetchLogSeverityDistribution: (
     service = 'ALL',
     timeFilter?: TimeRangeFilter,
-    bucket = 'rta-telemetry'
+    source: ParquetSource = []
   ) => {
     const whereClauses: string[] = [];
     if (service && service !== 'ALL') {
@@ -458,7 +466,7 @@ export const queries = {
       SELECT 
         severity_text,
         count(*) AS count
-      FROM read_parquet('s3://${bucket}/logs/**/*.parquet')
+      FROM ${toReadParquetSql(source, 'logs')}
       ${whereStr}
       GROUP BY severity_text
       ORDER BY count DESC;

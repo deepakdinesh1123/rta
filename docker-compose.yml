@@ -13,19 +13,25 @@ services:
         target: /etc/seaweedfs/s3.json
     restart: unless-stopped
 
-  collector:
+  backend:
     build:
       context: .
-      dockerfile: collector/Dockerfile
+      dockerfile: backend/Dockerfile
     ports:
-      - "4317:4317" # OTLP gRPC
-      - "4318:4318" # OTLP HTTP
+      - "8080:8080" # Backend API & Storage Proxy
     environment:
+      - HOST=0.0.0.0
+      - PORT=8080
+      - DB_DRIVER=sqlite
+      - DB_DSN=/data/rta.db
       - S3_ENDPOINT=http://seaweedfs:8333
       - S3_BUCKET=rta-telemetry
       - S3_REGION=us-east-1
-      - OTLP_GRPC_ENDPOINT=0.0.0.0:4317
-      - OTLP_HTTP_ENDPOINT=0.0.0.0:4318
+      - S3_FORCE_PATH_STYLE=true
+      - AWS_ACCESS_KEY_ID=any
+      - AWS_SECRET_ACCESS_KEY=any
+    volumes:
+      - backend_data:/data
     depends_on:
       - seaweedfs
     restart: unless-stopped
@@ -37,7 +43,7 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - collector
+      - backend
     restart: unless-stopped
 
   telemetrygen:
@@ -47,9 +53,9 @@ services:
       context: cmd/telemetrygen
       dockerfile: Dockerfile
     environment:
-      - OTLP_ENDPOINT=collector:4317
+      - OTLP_ENDPOINT=http://backend:8080
     depends_on:
-      - collector
+      - backend
 
 configs:
   s3-config:
@@ -92,4 +98,4 @@ configs:
 
 volumes:
   seaweed_data:
-
+  backend_data:

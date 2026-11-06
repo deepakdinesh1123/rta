@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Activity, BarChart2, Database, Sliders, Settings, CheckCircle2, AlertCircle } from 'lucide-react';
+import { DEFAULT_BACKEND_URL, DEFAULT_BUCKET } from '../../config';
 
 export type TabType = 'traces' | 'metrics' | 'builder' | 'sql';
 
@@ -10,7 +11,7 @@ interface NavigationProps {
   selectedService: string;
   onServiceChange: (service: string) => void;
   isConnected: boolean;
-  s3Endpoint: string;
+  endpoint: string;
   bucket: string;
   onConfigChange: (endpoint: string, bucket: string) => void;
 }
@@ -22,12 +23,12 @@ export const Navigation: React.FC<NavigationProps> = ({
   selectedService,
   onServiceChange,
   isConnected,
-  s3Endpoint,
+  endpoint,
   bucket,
   onConfigChange,
 }) => {
   const [showSettings, setShowSettings] = useState(false);
-  const [tempEndpoint, setTempEndpoint] = useState(s3Endpoint);
+  const [tempEndpoint, setTempEndpoint] = useState(endpoint);
   const [tempBucket, setTempBucket] = useState(bucket);
 
   const handleSaveSettings = () => {
@@ -120,9 +121,9 @@ export const Navigation: React.FC<NavigationProps> = ({
             </select>
           </div>
 
-          {/* S3 Status Pill */}
+          {/* Backend Connection Status Pill */}
           <div
-            title={`S3: ${s3Endpoint}/${bucket}`}
+            title={`Backend: ${endpoint}`}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${
               isConnected
                 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
@@ -130,7 +131,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             }`}
           >
             {isConnected ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
-            <span>{isConnected ? 'S3 Range Active' : 'Connecting...'}</span>
+            <span>{isConnected ? 'Backend Proxy Active' : 'Connecting...'}</span>
           </div>
 
           {/* Settings Button */}
@@ -149,13 +150,13 @@ export const Navigation: React.FC<NavigationProps> = ({
         <div className="border-t border-slate-800 bg-slate-900/95 p-4 max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-4 text-xs">
             <div className="flex items-center gap-2">
-              <label className="text-slate-400">S3 Endpoint:</label>
+              <label className="text-slate-400">Backend Endpoint:</label>
               <input
                 type="text"
                 value={tempEndpoint}
                 onChange={(e) => setTempEndpoint(e.target.value)}
                 className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-slate-200 w-64"
-                placeholder="http://127.0.0.1:8333"
+                placeholder={DEFAULT_BACKEND_URL}
               />
             </div>
 
@@ -166,7 +167,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 value={tempBucket}
                 onChange={(e) => setTempBucket(e.target.value)}
                 className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-slate-200 w-44"
-                placeholder="rta-telemetry"
+                placeholder={DEFAULT_BUCKET}
               />
             </div>
           </div>

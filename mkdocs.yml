@@ -50,7 +50,7 @@ nav:
   - Overview: index.md
   - Design Specifications:
       - 01. Architecture Overview: design/01-architecture-overview.md
-      - 02. Collector Exporter Component: design/02-collector-exporter-component.md
+      - 02. OTLP Ingestion & Storage Engine: design/02-otlp-ingestion-and-storage-engine.md
       - 03. Durability & WAL Protocol: design/03-durability-and-wal-protocol.md
       - 04. Trace Schema & Arrow Mapping: design/04-trace-schema-and-arrow-mapping.md
       - 05. Rotation & Memory Management: design/05-rotation-and-memory-management.md

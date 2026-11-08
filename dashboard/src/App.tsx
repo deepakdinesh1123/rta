@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { dbClient } from './db/mosaic';
 import { TimeRangeFilter } from './db/queries';
-import { fetchBackendServices } from './db/sources';
+import { fetchBackendServices, fetchBackendConfig, PresetItem } from './db/sources';
 import { DEFAULT_BACKEND_URL, DEFAULT_BUCKET } from './config';
 import { Sidebar, NavTab } from './components/common/Sidebar';
 import { TopBar, RefreshInterval } from './components/common/TopBar';
@@ -19,7 +19,12 @@ export const App: React.FC = () => {
   const [services, setServices] = useState<string[]>([]);
   const [selectedService, setSelectedService] = useState<string>('ALL');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
-  const [timeFilter, setTimeFilter] = useState<TimeRangeFilter>({ preset: 'all' });
+  const [presets, setPresets] = useState<PresetItem[]>([]);
+  const [timeFilter, setTimeFilter] = useState<TimeRangeFilter>({
+    preset: 'all',
+    bucketInterval: "INTERVAL '5 minute'",
+    durationSeconds: 30 * 24 * 3600,
+  });
   const [refreshInterval, setRefreshInterval] = useState<RefreshInterval>('off');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
@@ -40,9 +45,23 @@ export const App: React.FC = () => {
       await dbClient.init(ep, bucket, false);
       setIsConnected(true);
 
-      // Load available services directly from backend GET /api/v1/services
-      const svcList = await fetchBackendServices(ep);
+      // Load available services & config directly from backend APIs
+      const [svcList, backendConfig] = await Promise.all([
+        fetchBackendServices(ep),
+        fetchBackendConfig(ep),
+      ]);
       setServices(svcList);
+      setPresets(backendConfig.presets);
+      if (backendConfig.default_preset) {
+        const def = backendConfig.presets.find((p) => p.id === backendConfig.default_preset);
+        if (def) {
+          setTimeFilter({
+            preset: def.id,
+            bucketInterval: def.bucket_interval,
+            durationSeconds: def.duration_seconds,
+          });
+        }
+      }
     } catch (err: any) {
       console.error('Failed to initialize telemetry engine:', err);
       setInitError(err?.message || String(err));
@@ -120,6 +139,7 @@ export const App: React.FC = () => {
           onServiceChange={setSelectedService}
           timeFilter={timeFilter}
           onTimeFilterChange={setTimeFilter}
+          presets={presets}
           refreshInterval={refreshInterval}
           onRefreshIntervalChange={setRefreshInterval}
           onRefresh={triggerRefresh}
@@ -196,7 +216,7 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'sql' && (
-              <SQLEditor endpoint={endpoint} />
+              <SQLEditor endpoint={endpoint} timeFilter={timeFilter} />
             )}
 
             {activeTab === 'builder' && (

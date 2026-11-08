@@ -99,15 +99,41 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
     m.metric_name.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  // Compute summary stats
-  const values = seriesData.map((d) => Number(d.value) || 0);
-  const count = values.length;
-  const latest = count > 0 ? values[values.length - 1] : 0;
-  const avg = count > 0 ? values.reduce((a, b) => a + b, 0) / count : 0;
-  const max = count > 0 ? Math.max(...values) : 0;
-  const min = count > 0 ? Math.min(...values) : 0;
+  // If search filters down the list and current selection is not in view, select first match
+  useEffect(() => {
+    if (searchTerm && filteredMetrics.length > 0 && !filteredMetrics.some((m) => m.metric_name === selectedMetric)) {
+      setSelectedMetric(filteredMetrics[0].metric_name);
+    }
+  }, [searchTerm, filteredMetrics, selectedMetric]);
 
   const currentMeta = metricList.find((m) => m.metric_name === selectedMetric);
+  const isSum = currentMeta?.metric_type === 'SUM';
+
+  // Compute summary stats
+  const values = seriesData.map((d) => Number(d.value) || 0);
+  const totalPoints = seriesData.reduce((acc, d) => acc + (Number(d.point_count) || 1), 0);
+  const latest = values.length > 0 ? values[values.length - 1] : 0;
+  const totalSum = values.reduce((a, b) => a + b, 0);
+  const avg = values.length > 0 ? totalSum / values.length : 0;
+  const max = values.length > 0 ? Math.max(...values) : 0;
+  const min = values.length > 0 ? Math.min(...values) : 0;
+
+  const formatStatValue = (val: number): string => {
+    if (val === null || val === undefined || isNaN(val)) return '—';
+    if (val === 0) return '0';
+    const abs = Math.abs(val);
+    const prefix = currentMeta?.metric_unit === 'USD' || currentMeta?.metric_unit === '$' ? '$' : '';
+    if (abs < 0.01) {
+      return prefix + val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+    }
+    if (abs < 1) {
+      return prefix + val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    }
+    if (Number.isInteger(val)) {
+      return prefix + val.toLocaleString();
+    }
+    return prefix + val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  };
 
   return (
     <div className="space-y-6">
@@ -211,17 +237,17 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
             <Activity className="w-3.5 h-3.5 text-indigo-400" />
           </div>
           <div className="text-xl font-bold font-mono text-white mt-1">
-            {latest.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            {formatStatValue(latest)}
           </div>
         </div>
 
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
           <div className="text-[10px] uppercase font-semibold text-slate-400 flex items-center justify-between">
-            <span>Average</span>
+            <span>{isSum ? 'Total Sum' : 'Average'}</span>
             <TrendingUp className="w-3.5 h-3.5 text-cyan-400" />
           </div>
           <div className="text-xl font-bold font-mono text-cyan-300 mt-1">
-            {avg.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            {formatStatValue(isSum ? totalSum : avg)}
           </div>
         </div>
 
@@ -231,17 +257,17 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
             <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
           </div>
           <div className="text-xl font-bold font-mono text-amber-300 mt-1">
-            {max.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            {formatStatValue(max)}
           </div>
         </div>
 
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
           <div className="text-[10px] uppercase font-semibold text-slate-400 flex items-center justify-between">
-            <span>Minimum</span>
+            <span>{isSum ? 'Average / Bucket' : 'Minimum'}</span>
             <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
           </div>
           <div className="text-xl font-bold font-mono text-emerald-300 mt-1">
-            {min.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            {formatStatValue(isSum ? avg : min)}
           </div>
         </div>
 
@@ -251,7 +277,7 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
             <Hash className="w-3.5 h-3.5 text-purple-400" />
           </div>
           <div className="text-xl font-bold font-mono text-purple-300 mt-1">
-            {count.toLocaleString()}
+            {totalPoints.toLocaleString()}
           </div>
         </div>
       </div>

@@ -32,6 +32,9 @@ pnpm-debug.log*
 # Local Runtime & Telemetry Storage
 output/
 spool/
+data/
+*.db
+*.db-journal
 *.parquet
 *.spool
 *.tmp

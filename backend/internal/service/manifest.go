@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -34,12 +33,12 @@ func (m *ManifestService) ResolveManifest(ctx context.Context, req api.ManifestR
 	}
 	from, to := resolveTimeWindow(req.StartTime, req.EndTime, presetStr)
 
-	maxFiles := 100
+	maxFiles := 500
 	if req.MaxFiles != nil && *req.MaxFiles > 0 {
 		maxFiles = *req.MaxFiles
 	}
-	if maxFiles > 1000 {
-		maxFiles = 1000
+	if maxFiles > 2000 {
+		maxFiles = 2000
 	}
 
 	signals := req.Signals
@@ -66,6 +65,9 @@ func (m *ManifestService) ResolveManifest(ctx context.Context, req api.ManifestR
 		}
 
 		for _, obj := range resp.Contents {
+			if len(allFiles) >= maxFiles {
+				break
+			}
 			key := *obj.Key
 			if !strings.HasSuffix(key, ".parquet") {
 				continue
@@ -79,11 +81,9 @@ func (m *ManifestService) ResolveManifest(ctx context.Context, req api.ManifestR
 				lastModified = *obj.LastModified
 			}
 
-			// Time filter: if file was modified outside of [from, to + buffer], filter out unless preset is 'all'
-			if presetStr != "all" {
-				if lastModified.Before(from.Add(-1*time.Hour)) || lastModified.After(to.Add(1*time.Hour)) {
-					continue
-				}
+			// Time filter: guard against unbounded scans by pruning files outside of [from - 1h, to + 1h]
+			if lastModified.Before(from.Add(-1*time.Hour)) || lastModified.After(to.Add(1*time.Hour)) {
+				continue
 			}
 
 			// Service filter if applicable
@@ -113,20 +113,9 @@ func (m *ManifestService) ResolveManifest(ctx context.Context, req api.ManifestR
 		}
 	}
 
-	// Sort files by key / time ascending
-	sort.Slice(allFiles, func(i, j int) bool {
-		return allFiles[i].Key < allFiles[j].Key
-	})
-
-	// Enforce max files cap
-	if len(allFiles) > maxFiles {
-		allFiles = allFiles[:maxFiles]
-		totalBytes = 0
-		for _, f := range allFiles {
-			totalBytes += f.SizeBytes
-		}
-	}
-
+	// S3 natively returns keys in lexicographical ascending order.
+	// By employing the pure S3 trick of inverted timestamp prefixing (math.MaxInt64 - timestamp),
+	// newer files naturally sort first in S3 ListObjectsV2 without any application-side sorting.
 	res := &api.ManifestResponse{
 		Files:      allFiles,
 		TotalFiles: len(allFiles),
@@ -166,7 +155,7 @@ func resolveTimeWindow(start, end *time.Time, preset string) (time.Time, time.Ti
 	case "14d":
 		duration = 14 * 24 * time.Hour
 	case "all":
-		duration = 365 * 24 * time.Hour
+		duration = 30 * 24 * time.Hour
 	default:
 		duration = 1 * time.Hour
 	}

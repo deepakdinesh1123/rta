@@ -72,8 +72,22 @@ self.onmessage = async (event: MessageEvent) => {
         const rows = arrowResult.toArray().map((row) => {
           const obj: Record<string, any> = {};
           for (const [key, val] of Object.entries(row.toJSON())) {
-            // Convert BigInt to string or number to be serializable
-            obj[key] = typeof val === 'bigint' ? Number(val) : val;
+            if (typeof val === 'bigint') {
+              obj[key] = Number.isSafeInteger(Number(val)) ? Number(val) : val.toString();
+            } else if (
+              (ArrayBuffer.isView(val) && val.byteLength === 16) ||
+              (Array.isArray(val) && val.length === 4 && typeof val[0] === 'number')
+            ) {
+              // Convert 128-bit integers (HUGEINT in DuckDB) via DataView
+              const view = ArrayBuffer.isView(val)
+                ? new DataView(val.buffer, val.byteOffset, 16)
+                : new DataView(new Uint32Array(val).buffer);
+              const big = (view.getBigInt64(8, true) << 64n) | view.getBigUint64(0, true);
+              const num = Number(big);
+              obj[key] = Number.isSafeInteger(num) ? num : big.toString();
+            } else {
+              obj[key] = val;
+            }
           }
           return obj;
         });

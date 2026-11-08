@@ -1,11 +1,13 @@
 import { DEFAULT_BACKEND_URL } from '../config';
 
-export type TimeRangePreset = '15m' | '1h' | '2h' | '6h' | '24h' | '7d' | '14d' | 'all' | 'custom';
+export type TimeRangePreset = string;
 
 export interface TimeRangeFilter {
   preset: TimeRangePreset;
   customStart?: string | null; // e.g. "2026-10-21T12:00"
   customEnd?: string | null;   // e.g. "2026-10-21T16:00"
+  bucketInterval?: string | null;
+  durationSeconds?: number | null;
 }
 
 export interface QueryFilters {
@@ -54,6 +56,10 @@ export function buildTimeWhereClause(
       parts.push(`to_timestamp(${columnName} / 1000000000.0) <= '${timeFilter.customEnd.replace('T', ' ')}'::timestamp`);
     }
     return parts.length > 0 ? parts.join(' AND ') : null;
+  }
+
+  if (timeFilter.durationSeconds && timeFilter.durationSeconds > 0) {
+    return `to_timestamp(${columnName} / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '${timeFilter.durationSeconds} second'`;
   }
 
   const intervalMap: Record<string, string> = {
@@ -127,12 +133,7 @@ export const queries = {
     }
     const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
-    let bucketInterval = "INTERVAL '1 hour'";
-    if (timeFilter?.preset === '15m' || timeFilter?.preset === '1h' || timeFilter?.preset === '2h') {
-      bucketInterval = "INTERVAL '1 minute'";
-    } else if (timeFilter?.preset === '6h' || timeFilter?.preset === '24h') {
-      bucketInterval = "INTERVAL '15 minute'";
-    }
+    const bucketInterval = timeFilter?.bucketInterval || "INTERVAL '5 minute'";
 
     return `
       SELECT 
@@ -374,23 +375,25 @@ export const queries = {
     }
     const whereStr = whereClauses.join(' AND ');
 
-    let bucketInterval = "INTERVAL '1 hour'";
-    if (timeFilter?.preset === '15m' || timeFilter?.preset === '1h' || timeFilter?.preset === '2h') {
-      bucketInterval = "INTERVAL '1 minute'";
-    } else if (timeFilter?.preset === '6h' || timeFilter?.preset === '24h') {
-      bucketInterval = "INTERVAL '15 minute'";
-    }
+    const bucketInterval = timeFilter?.bucketInterval || "INTERVAL '5 minute'";
 
     return `
       SELECT 
         epoch(time_bucket(${bucketInterval}, to_timestamp(time_unix_nano / 1000000000.0))) * 1000 AS timestamp_ms,
         service_name,
-        round(avg(coalesce(value_double, cast(value_int AS DOUBLE), histogram_sum, 0.0)), 2) AS value
+        round(
+          CASE 
+            WHEN upper(any_value(metric_type)) IN ('SUM', 'COUNTER') THEN sum(coalesce(value_double, cast(value_int AS DOUBLE), histogram_sum, 0.0))
+            ELSE avg(coalesce(value_double, cast(value_int AS DOUBLE), histogram_sum, 0.0))
+          END, 
+          6
+        ) AS value,
+        count(*) AS point_count
       FROM ${toReadParquetSql(source, 'metrics')}
       WHERE ${whereStr}
       GROUP BY 1, 2
       ORDER BY timestamp_ms ASC
-      LIMIT 1000;
+      LIMIT 2000;
     `;
   },
 

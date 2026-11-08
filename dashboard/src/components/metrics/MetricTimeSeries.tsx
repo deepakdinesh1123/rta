@@ -57,7 +57,6 @@ export const MetricTimeSeries: React.FC<MetricTimeSeriesProps> = ({ data, metric
           y: 'value',
           stroke: isMultiService ? 'service_name' : '#6366f1',
           strokeWidth: 2,
-          tip: true,
         }),
         !isMultiService
           ? Plot.areaY(data, {
@@ -67,6 +66,15 @@ export const MetricTimeSeries: React.FC<MetricTimeSeriesProps> = ({ data, metric
               fillOpacity: 0.12,
             })
           : null,
+        Plot.dot(data, {
+          x: (d) => new Date(d.timestamp_ms),
+          y: 'value',
+          stroke: isMultiService ? 'service_name' : '#818cf8',
+          fill: '#1e1b4b',
+          strokeWidth: 1.5,
+          r: 3.5,
+          tip: true,
+        }),
         Plot.ruleY([0], { stroke: '#334155' }),
       ].filter(Boolean),
     });
@@ -79,6 +87,7 @@ export const MetricTimeSeries: React.FC<MetricTimeSeriesProps> = ({ data, metric
   }, [data, metricName]);
 
   const distinctServices = Array.from(new Set(data.map((d) => d.service_name)));
+  const totalPoints = data.reduce((acc, d) => acc + ((d as any).point_count || 1), 0);
 
   return (
     <div className="space-y-3">
@@ -86,7 +95,9 @@ export const MetricTimeSeries: React.FC<MetricTimeSeriesProps> = ({ data, metric
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 font-mono">
           {metricName || 'Metric Series'}
         </h3>
-        <span className="text-xs text-slate-500 font-mono">{data.length} aggregated points</span>
+        <span className="text-xs text-slate-500 font-mono">
+          {data.length} aggregated buckets ({totalPoints.toLocaleString()} data points)
+        </span>
       </div>
 
       <div ref={containerRef} className="w-full overflow-hidden" />

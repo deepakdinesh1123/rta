@@ -37,7 +37,7 @@ export async function resolveStorageUrls(
         start_time: timeFilter?.customStart ? new Date(timeFilter.customStart).toISOString() : undefined,
         end_time: timeFilter?.customEnd ? new Date(timeFilter.customEnd).toISOString() : undefined,
         services: service && service !== 'ALL' ? [service] : undefined,
-        max_files: 200,
+        max_files: 500,
       }),
     });
 
@@ -78,3 +78,37 @@ export async function fetchBackendServices(endpoint: string): Promise<string[]> 
   }
   return [];
 }
+
+export interface PresetItem {
+  id: string;
+  label: string;
+  duration_seconds: number;
+  bucket_interval: string;
+}
+
+export interface BackendConfig {
+  environment?: string;
+  version?: string;
+  default_preset: string;
+  presets: PresetItem[];
+}
+
+export type PresetsConfig = BackendConfig;
+
+/**
+ * Fetches static application configuration and time presets from GET /api/v1/config.
+ */
+export async function fetchBackendConfig(endpoint: string): Promise<BackendConfig> {
+  const cleanEndpoint = endpoint.replace(/\/+$/, '');
+  const res = await fetch(`${cleanEndpoint}/api/v1/config`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch backend configuration from ${cleanEndpoint}/api/v1/config (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  if (!data || !Array.isArray(data.presets)) {
+    throw new Error(`Invalid configuration response from ${cleanEndpoint}/api/v1/config: missing presets array`);
+  }
+  return data;
+}
+
+export const fetchBackendPresets = fetchBackendConfig;

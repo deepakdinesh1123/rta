@@ -12,6 +12,7 @@ var _ api.ServerInterface = (*Server)(nil)
 type Server struct {
 	HealthHandler   *HealthHandler
 	ServicesHandler *ServicesHandler
+	ConfigHandler   *ConfigHandler
 	ManifestHandler *ManifestHandler
 	StorageHandler  *StorageHandler
 	OTLPHandler     *OTLPHandler
@@ -28,6 +29,7 @@ func NewServer(
 	return &Server{
 		HealthHandler:   health,
 		ServicesHandler: services,
+		ConfigHandler:   NewConfigHandler(),
 		ManifestHandler: manifest,
 		StorageHandler:  storage,
 		OTLPHandler:     otlp,
@@ -47,6 +49,11 @@ func (s *Server) GetReadiness(w http.ResponseWriter, r *http.Request) {
 // GetServices handles GET /api/v1/services.
 func (s *Server) GetServices(w http.ResponseWriter, r *http.Request) {
 	s.ServicesHandler.ServeHTTP(w, r)
+}
+
+// GetConfig handles GET /api/v1/config.
+func (s *Server) GetConfig(w http.ResponseWriter, r *http.Request) {
+	s.ConfigHandler.ServeHTTP(w, r)
 }
 
 // GetQueryManifest handles POST /api/v1/query/manifest.

@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { dbClient, QueryResult } from '../../db/mosaic';
-import { Play, Clock, Hash, AlertCircle, Database, Copy, Check } from 'lucide-react';
+import { Play, Clock, Hash, AlertCircle, Database, Copy, Check, ShieldAlert } from 'lucide-react';
 import { DEFAULT_BACKEND_URL } from '../../config';
 import { resolveStorageUrls } from '../../db/sources';
+import { TimeRangeFilter } from '../../db/queries';
 
 interface SQLEditorProps {
   endpoint?: string;
   bucket?: string;
+  timeFilter?: TimeRangeFilter;
 }
 
 const TEMPLATE_QUERIES = [
@@ -22,8 +24,26 @@ const TEMPLATE_QUERIES = [
   round(quantile_cont(duration_nano, 0.95) / 1000000.0, 2) AS p95_ms,
   round(quantile_cont(duration_nano, 0.99) / 1000000.0, 2) AS p99_ms
 FROM traces
+WHERE to_timestamp(start_time_unix_nano / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '24 hours'
 GROUP BY service_name
 ORDER BY total_spans DESC;`,
+  },
+  {
+    name: 'LLM Prompts & Cost',
+    sql: () =>
+      `SELECT 
+  json_extract_string(span_attributes_json, '$.\"gen_ai.prompt\"') AS prompt,
+  count(*) AS times_asked,
+  count(distinct json_extract_string(span_attributes_json, '$.\"gen_ai.conversation.id\"')) AS unique_sessions,
+  cast(sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.input_tokens\"') AS bigint)) AS bigint) AS total_input_tokens,
+  cast(sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.output_tokens\"') AS bigint)) AS bigint) AS total_output_tokens,
+  round(sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.cost\"') AS double)), 6) AS total_cost_usd
+FROM traces
+WHERE span_name = 'gen_ai.chat'
+  AND json_extract_string(span_attributes_json, '$.\"gen_ai.prompt\"') IS NOT NULL
+  AND to_timestamp(start_time_unix_nano / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '24 hours'
+GROUP BY 1
+ORDER BY times_asked DESC;`,
   },
   {
     name: 'Cost & Token Usage',
@@ -32,11 +52,12 @@ ORDER BY total_spans DESC;`,
   coalesce(json_extract_string(span_attributes_json, '$.\"gen_ai.conversation.id\"'), 'unknown') AS conversation_id,
   coalesce(json_extract_string(span_attributes_json, '$.\"gen_ai.request.model\"'), 'gemini-3.8-flash-medium') AS model,
   count(*) AS total_turns,
-  sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.input_tokens\"') AS bigint)) AS input_tokens,
-  sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.output_tokens\"') AS bigint)) AS output_tokens,
+  cast(sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.input_tokens\"') AS bigint)) AS bigint) AS input_tokens,
+  cast(sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.output_tokens\"') AS bigint)) AS bigint) AS output_tokens,
   round(sum(try_cast(json_extract_string(span_attributes_json, '$.\"gen_ai.usage.cost\"') AS double)), 6) AS total_cost_usd
 FROM traces
 WHERE span_name IN ('agy.postinvocation', 'gen_ai.chat')
+  AND to_timestamp(start_time_unix_nano / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '24 hours'
 GROUP BY 1, 2
 ORDER BY total_cost_usd DESC NULLS LAST;`,
   },
@@ -50,6 +71,7 @@ ORDER BY total_cost_usd DESC NULLS LAST;`,
   status_code,
   trace_id 
 FROM traces 
+WHERE to_timestamp(start_time_unix_nano / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '24 hours'
 ORDER BY duration_nano DESC 
 LIMIT 10;`,
   },
@@ -63,6 +85,7 @@ LIMIT 10;`,
   round(avg(coalesce(value_double, cast(value_int AS DOUBLE))), 2) AS avg_value,
   round(max(coalesce(value_double, cast(value_int AS DOUBLE))), 2) AS max_value
 FROM metrics 
+WHERE to_timestamp(timestamp_unix_nano / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '24 hours'
 GROUP BY service_name, metric_name
 ORDER BY data_points DESC;`,
   },
@@ -75,13 +98,34 @@ ORDER BY data_points DESC;`,
   count(*) AS span_count,
   round(avg(duration_nano) / 1000000.0, 2) AS avg_duration_ms
 FROM traces
+WHERE to_timestamp(start_time_unix_nano / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '2 hours'
 GROUP BY 1, 2
 ORDER BY 1 DESC
 LIMIT 20;`,
   },
 ];
 
-export const SQLEditor: React.FC<SQLEditorProps> = ({ endpoint = DEFAULT_BACKEND_URL }) => {
+function formatCellValue(val: any): string {
+  if (val === null || val === undefined) return '—';
+  if (typeof val === 'bigint') return val.toLocaleString();
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? val.toLocaleString() : String(val);
+  }
+  if (
+    (ArrayBuffer.isView(val) && val.byteLength === 16) ||
+    (Array.isArray(val) && val.length === 4 && typeof val[0] === 'number')
+  ) {
+    const view = ArrayBuffer.isView(val)
+      ? new DataView(val.buffer, val.byteOffset, 16)
+      : new DataView(new Uint32Array(val).buffer);
+    const big = (view.getBigInt64(8, true) << 64n) | view.getBigUint64(0, true);
+    const num = Number(big);
+    return (Number.isSafeInteger(num) ? num : big).toLocaleString();
+  }
+  return String(val);
+}
+
+export const SQLEditor: React.FC<SQLEditorProps> = ({ endpoint = DEFAULT_BACKEND_URL, timeFilter }) => {
   const [sql, setSql] = useState(TEMPLATE_QUERIES[0].sql());
   const [result, setResult] = useState<QueryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -92,9 +136,9 @@ export const SQLEditor: React.FC<SQLEditorProps> = ({ endpoint = DEFAULT_BACKEND
   const ensureViews = async () => {
     try {
       const [traceUrls, metricUrls, logUrls] = await Promise.all([
-        resolveStorageUrls('traces', endpoint),
-        resolveStorageUrls('metrics', endpoint),
-        resolveStorageUrls('logs', endpoint),
+        resolveStorageUrls('traces', endpoint, timeFilter),
+        resolveStorageUrls('metrics', endpoint, timeFilter),
+        resolveStorageUrls('logs', endpoint, timeFilter),
       ]);
 
       if (traceUrls.length > 0) {
@@ -113,12 +157,21 @@ export const SQLEditor: React.FC<SQLEditorProps> = ({ endpoint = DEFAULT_BACKEND
 
   useEffect(() => {
     ensureViews();
-  }, [endpoint]);
+  }, [endpoint, timeFilter]);
 
   const handleExecute = async () => {
     setIsExecuting(true);
     setError(null);
     try {
+      // Guard: Disallow unbounded queries against telemetry tables
+      const targetsTelemetry = /(from|join)\s+(traces|metrics|logs)/i.test(sql);
+      const hasTimeBound = /(start_time_unix_nano|timestamp_unix_nano|to_timestamp|interval|time_bucket)/i.test(sql);
+      if (targetsTelemetry && !hasTimeBound) {
+        throw new Error(
+          "Unbounded query rejected: Queries against 'traces', 'metrics', or 'logs' must include an explicit time frame constraint (e.g. AND to_timestamp(start_time_unix_nano / 1000000000.0) >= now()::TIMESTAMP - INTERVAL '24 hours')."
+        );
+      }
+
       await ensureViews();
 
       // Normalize any legacy direct S3 or proxy glob paths to the registered views
@@ -252,7 +305,7 @@ export const SQLEditor: React.FC<SQLEditorProps> = ({ endpoint = DEFAULT_BACKEND
                         key={col.name}
                         className="py-2 px-4 whitespace-nowrap text-slate-300 text-[11px]"
                       >
-                        {row[col.name] !== null && row[col.name] !== undefined ? String(row[col.name]) : '—'}
+                        {formatCellValue(row[col.name])}
                       </td>
                     ))}
                   </tr>

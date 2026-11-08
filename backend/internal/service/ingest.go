@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 
@@ -97,7 +98,7 @@ func (s *IngestService) IngestTraces(ctx context.Context, contentType, contentEn
 		}
 		defer batch.Release()
 
-		filename := fmt.Sprintf("traces-%d-%s.parquet", time.Now().UnixNano(), uuid.New().String()[:8])
+		filename := invertedTimestampFilename("traces", time.Now())
 		localPath, err := s.writer.WriteAtomic("traces", filename, batch)
 		if err != nil {
 			return nil, fmt.Errorf("failed to write traces parquet: %w", err)
@@ -152,7 +153,7 @@ func (s *IngestService) IngestMetrics(ctx context.Context, contentType, contentE
 		}
 		defer batch.Release()
 
-		filename := fmt.Sprintf("metrics-%d-%s.parquet", time.Now().UnixNano(), uuid.New().String()[:8])
+		filename := invertedTimestampFilename("metrics", time.Now())
 		localPath, err := s.writer.WriteAtomic("metrics", filename, batch)
 		if err != nil {
 			return nil, fmt.Errorf("failed to write metrics parquet: %w", err)
@@ -207,7 +208,7 @@ func (s *IngestService) IngestLogs(ctx context.Context, contentType, contentEnco
 		}
 		defer batch.Release()
 
-		filename := fmt.Sprintf("logs-%d-%s.parquet", time.Now().UnixNano(), uuid.New().String()[:8])
+		filename := invertedTimestampFilename("logs", time.Now())
 		localPath, err := s.writer.WriteAtomic("logs", filename, batch)
 		if err != nil {
 			return nil, fmt.Errorf("failed to write logs parquet: %w", err)
@@ -242,5 +243,14 @@ func decompressIfNeeded(encoding string, data []byte) ([]byte, error) {
 
 func isProtobuf(contentType string) bool {
 	return strings.Contains(contentType, "protobuf") || strings.Contains(contentType, "x-protobuf")
+}
+
+// invertedTimestampFilename generates an S3 object filename with an inverted timestamp prefix.
+// Since S3 ListObjectsV2 returns keys in lexicographical ascending order,
+// (math.MaxInt64 - UnixNano()) ensures newer objects have smaller numeric strings,
+// causing S3 to natively return newest objects first without any application-side sorting.
+func invertedTimestampFilename(signal string, now time.Time) string {
+	invertedTs := math.MaxInt64 - now.UnixNano()
+	return fmt.Sprintf("%s-%019d-%s.parquet", signal, invertedTs, uuid.New().String()[:8])
 }
 

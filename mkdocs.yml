@@ -1,6 +1,8 @@
 site_name: "RTA — Real-Time Analytics"
-site_description: "High-performance OpenTelemetry traces to Parquet exporter pipeline"
-repo_name: "rta"
+site_description: "Self-hosted OpenTelemetry observability backend powered by Parquet, DuckLake, and DuckDB"
+site_url: "https://deepakdinesh1123.github.io/rta/"
+repo_name: "deepakdinesh1123/rta"
+repo_url: "https://github.com/deepakdinesh1123/rta"
 
 theme:
   name: material

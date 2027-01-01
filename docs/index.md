@@ -1,6 +1,6 @@
 # RTA Documentation Index
 
-Welcome to the **RTA (Real-Time Analytics) OpenTelemetry Parquet Exporter** technical documentation.
+Welcome to the **RTA (Real-Time Analytics)** observability backend technical documentation.
 
 ---
 
@@ -25,7 +25,7 @@ Detailed architectural concepts, component boundaries, state machines, and lifec
 8. [08. Web Dashboard Architecture](design/08-web-dashboard-architecture.md)
    - Thin-client dashboard rendering Apache Arrow IPC results from the server query API, Observable Plot charting, and interaction patterns.
 9. [09. Logs Schema & Arrow Mapping Design](design/09-logs-schema-and-arrow-mapping.md)
-   - Ingestion and normalization of `plog.Logs`, 16-column Arrow schema, polymorphic JSON bodies, and trace-to-log correlation.
+   - Ingestion and normalization of `plog.Logs`, 17-column Arrow schema (including `body_tokens`), polymorphic JSON bodies, and trace-to-log correlation.
 10. [10. Backend Service & Query API Design](design/10-backend-service-and-storage-proxy.md)
    - Private S3 security model, Chi router architecture, OpenObserve-style direct OTLP ingestion, and query API surface (legacy storage proxy superseded).
 11. [11. Server Query Service](design/11-server-query-service.md)
@@ -40,7 +40,7 @@ Concrete engineering parameters, binary protocols, configuration structures, and
 1. [Tech Stack & Compatibility Matrix](tech/tech-stack-and-compatibility.md)
    - Pinned dependency versions for Go 1.26+, Apache Arrow Go v18, pdata v1.26, and `devenv`.
 2. [Spool / WAL Binary Format Specification](tech/spool-wal-format-spec.md)
-   - Binary header structure, record framing (`0x01` Traces, `0x02` Metrics), CRC32 verification, and tail corruption truncation.
+   - Binary header structure, record framing (`0x01` Traces, `0x02` Metrics, `0x03` Logs), CRC32 verification, and tail corruption truncation.
 3. [Trace Parquet Schema & DuckDB Verification](tech/parquet-schema-spec.md)
    - Column types, nullability, compression codecs (Snappy/ZSTD), and trace validation queries.
 4. [Metrics Parquet Schema & DuckDB Verification](tech/metrics-parquet-schema-spec.md)

@@ -1,4 +1,4 @@
-site_name: "Sutra"
+site_name: "RTA"
 site_description: "Self-hosted OpenTelemetry observability backend powered by Parquet, DuckLake, and DuckDB"
 site_url: "https://deepakdinesh1123.github.io/rta/"
 repo_name: "deepakdinesh1123/rta"

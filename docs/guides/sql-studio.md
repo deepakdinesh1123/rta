@@ -1,8 +1,8 @@
 # SQL Studio
 
-Sutra lets you run full **DuckDB SQL** directly against your telemetry lakehouse via the web **SQL Studio** or `POST /api/v1/query`.
+RTA lets you run full **DuckDB SQL** directly against your telemetry lakehouse via the web **SQL Studio** or `POST /api/v1/query`.
 
-![Sutra SQL Studio executing DuckDB SQL over DuckLake](../assets/screenshots/sql-studio.png){ .rta-screenshot }
+![RTA SQL Studio executing DuckDB SQL over DuckLake](../assets/screenshots/sql-studio.png){ .rta-screenshot }
 
 ## Available Tables
 

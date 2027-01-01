@@ -1,6 +1,6 @@
 # Self-Hosting & Deployment
 
-Sutra ships as two minimal, hardened container images (`backend/Dockerfile` and `dashboard/Dockerfile`):
+RTA ships as two minimal, hardened container images (`backend/Dockerfile` and `dashboard/Dockerfile`):
 
 - **`rta-backend`**: Non-root `USER rta` on `debian:bookworm-slim` with all 5 DuckDB extensions (`httpfs`, `ducklake`, `json`, `sqlite`, `postgres`) pre-installed at build time — boots in under a second even in air-gapped environments.
 - **`rta-dashboard`**: Static React SPA served by unprivileged Nginx (`nginxinc/nginx-unprivileged:1.27-alpine`).
@@ -49,5 +49,5 @@ CORS_ALLOWED_ORIGINS=https://rta.example.com
 
 - **Keep S3 strictly private**: Do not enable public bucket access or public CORS on your telemetry bucket. Only `rta-backend` talks to S3.
 - **Lock down `CORS_ALLOWED_ORIGINS`**: Set it to your exact dashboard origin(s) instead of `*`.
-- **Place behind a reverse proxy / VPN / auth proxy**: Enterprise OIDC/SSO and API key auth are planned for Phase 10; for the `v0.0.1` alpha, keep Sutra behind your internal network or an authenticating reverse proxy (e.g., Cloudflare Access, Tailscale, oauth2-proxy).
+- **Place behind a reverse proxy / VPN / auth proxy**: Enterprise OIDC/SSO and API key auth are planned for Phase 10; for the `v0.0.1` alpha, keep RTA behind your internal network or an authenticating reverse proxy (e.g., Cloudflare Access, Tailscale, oauth2-proxy).
 - **Use `/api/v1/health` and `/api/v1/ready`** for liveness and readiness probes in Kubernetes or Nomad.

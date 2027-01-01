@@ -9,7 +9,7 @@ hide:
 
 # Observability without the cluster tax.
 
-**Sutra** is a lightweight, self-hosted observability platform for OpenTelemetry **traces, metrics, and logs** — powered by Apache Parquet, DuckLake, and server-side DuckDB.
+**RTA** is a lightweight, self-hosted observability platform for OpenTelemetry **traces, metrics, and logs** — powered by Apache Parquet, DuckLake, and server-side DuckDB.
 
 <div class="rta-hero-actions" markdown>
 [Get Started in 60 Seconds](getting-started/quickstart.md){ .md-button .md-button--primary }
@@ -18,7 +18,7 @@ hide:
 </div>
 </div>
 
-![Sutra Traces Explorer and Distributed Waterfall](assets/screenshots/traces.png){ .rta-screenshot }
+![RTA Traces Explorer and Distributed Waterfall](assets/screenshots/traces.png){ .rta-screenshot }
 
 ---
 
@@ -83,7 +83,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 ```mermaid
 flowchart LR
-    Apps["Your Services<br/>(OTLP/HTTP)"] -->|"Traces, Metrics, Logs"| Backend["Sutra Backend<br/>(Go · Arrow · DuckDB)"]
+    Apps["Your Services<br/>(OTLP/HTTP)"] -->|"Traces, Metrics, Logs"| Backend["RTA Backend<br/>(Go · Arrow · DuckDB)"]
     Backend <-->|"Parquet & DuckLake"| S3[("Private S3<br/>(SeaweedFS / AWS S3)")]
     Backend -->|"Arrow IPC"| UI["Web Dashboard<br/>(React · Observable Plot)"]
 ```

@@ -95,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           {!collapsed && (
             <span className="text-xs font-semibold tracking-tight text-foreground truncate">
-              Sutra
+              RTA
             </span>
           )}
         </div>

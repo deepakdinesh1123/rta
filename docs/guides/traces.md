@@ -1,8 +1,8 @@
 # Traces
 
-Sutra gives you end-to-end visibility into distributed requests — from high-level latency distributions down to individual span attributes, events, links, and correlated logs.
+RTA gives you end-to-end visibility into distributed requests — from high-level latency distributions down to individual span attributes, events, links, and correlated logs.
 
-![Sutra Traces Explorer with Latency Histogram and Trace Waterfall](../assets/screenshots/traces.png){ .rta-screenshot }
+![RTA Traces Explorer with Latency Histogram and Trace Waterfall](../assets/screenshots/traces.png){ .rta-screenshot }
 
 ## What You Can Do
 

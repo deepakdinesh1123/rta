@@ -1,6 +1,6 @@
 # API Reference
 
-Sutra's canonical contract is defined in [`api/openapi.yaml`](https://github.com/deepakdinesh1123/rta/blob/main/api/openapi.yaml).
+RTA's canonical contract is defined in [`api/openapi.yaml`](https://github.com/deepakdinesh1123/rta/blob/main/api/openapi.yaml).
 
 ## OTLP Ingestion Endpoints
 

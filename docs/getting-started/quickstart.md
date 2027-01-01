@@ -1,12 +1,12 @@
 # Quickstart
 
-Get Sutra running locally with Docker Compose in under a minute.
+Get RTA running locally with Docker Compose in under a minute.
 
 ## Prerequisites
 
 - [Docker](https://docs.docker.com/get-docker/) & Docker Compose v2
 
-## 1. Start Sutra
+## 1. Start RTA
 
 ```bash
 git clone https://github.com/deepakdinesh1123/rta.git
@@ -63,7 +63,7 @@ Open http://localhost:8088 to trigger on-demand distributed traces across 6 simu
 
 Visit **http://localhost:3000**:
 
-![Sutra Services Overview](../assets/screenshots/services.png){ .rta-screenshot }
+![RTA Services Overview](../assets/screenshots/services.png){ .rta-screenshot }
 
 1. **Services** — see active services, request throughput, error rates, and p95 latency.
 2. **Traces** — filter traces, inspect latency histograms, and click any trace to open the full waterfall.

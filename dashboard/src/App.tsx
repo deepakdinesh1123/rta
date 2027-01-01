@@ -233,7 +233,7 @@ export const App: React.FC = () => {
               <span>{isConnected ? 'Connected' : 'Disconnected'}</span>
             </div>
             <div className="hidden sm:flex items-center gap-2 text-[10px]">
-              <span>Sutra</span>
+              <span>RTA</span>
               <span>·</span>
               <span>DuckLake Server Query Engine</span>
             </div>

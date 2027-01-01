@@ -1,8 +1,8 @@
 # Logs
 
-Sutra ingests OpenTelemetry structured logs (`POST /v1/logs`), indexes polymorphic bodies and tokens into Parquet, and correlates every log record with its distributed `trace_id` and `span_id`.
+RTA ingests OpenTelemetry structured logs (`POST /v1/logs`), indexes polymorphic bodies and tokens into Parquet, and correlates every log record with its distributed `trace_id` and `span_id`.
 
-![Sutra Logs Explorer with Severity Distribution and Trace Correlation](../assets/screenshots/logs.png){ .rta-screenshot }
+![RTA Logs Explorer with Severity Distribution and Trace Correlation](../assets/screenshots/logs.png){ .rta-screenshot }
 
 ## What You Can Do
 

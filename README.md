@@ -1,8 +1,8 @@
-# Sutra
+# RTA
 
 A lightweight, self-hosted observability platform for OpenTelemetry **traces, metrics, and logs**.
 
-Sutra accepts standard OTLP/HTTP telemetry directly, stores it as Parquet in S3-compatible object storage via DuckLake, and runs all queries server-side with DuckDB. It ships with a fast web dashboard for exploring services, trace waterfalls, metrics, logs, and ad-hoc SQL — without needing a heavy cluster to get started.
+RTA accepts standard OTLP/HTTP telemetry directly, stores it as Parquet in S3-compatible object storage via DuckLake, and runs all queries server-side with DuckDB. It ships with a fast web dashboard for exploring services, trace waterfalls, metrics, logs, and ad-hoc SQL — without needing a heavy cluster to get started.
 
 **[Read the Documentation →](https://deepakdinesh1123.github.io/rta/)**
 
@@ -10,7 +10,7 @@ Sutra accepts standard OTLP/HTTP telemetry directly, stores it as Parquet in S3-
 
 ---
 
-## Why Sutra?
+## Why RTA?
 
 - **One binary, zero collector required** — point any OpenTelemetry SDK or collector straight at `:8080/v1/{traces,metrics,logs}` over OTLP/HTTP (Protobuf or JSON).
 - **Open formats on object storage** — telemetry lands as immutable Parquet files in private S3 storage (SeaweedFS, MinIO, or AWS S3) managed by DuckLake.
@@ -21,7 +21,7 @@ Sutra accepts standard OTLP/HTTP telemetry directly, stores it as Parquet in S3-
 
 ## Quick Start
 
-Start the full stack (SeaweedFS, Sutra backend, and web dashboard) with Docker Compose:
+Start the full stack (SeaweedFS, RTA backend, and web dashboard) with Docker Compose:
 
 ```bash
 docker compose up -d
@@ -38,7 +38,7 @@ Run the bundled telemetry generator to populate sample traces, metrics, and logs
 docker compose --profile telemetry run --rm telemetrygen
 ```
 
-Or point any OpenTelemetry-instrumented app at Sutra:
+Or point any OpenTelemetry-instrumented app at RTA:
 
 ```bash
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080
@@ -49,7 +49,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 ## Local Development
 
-Sutra uses [devenv](https://devenv.sh) (Nix) to keep Go, Node, DuckDB, SeaweedFS, and MkDocs pinned and reproducible.
+RTA uses [devenv](https://devenv.sh) (Nix) to keep Go, Node, DuckDB, SeaweedFS, and MkDocs pinned and reproducible.
 
 ```bash
 devenv shell

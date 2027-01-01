@@ -1,6 +1,6 @@
 # Roadmap
 
-Sutra is currently in **Early Alpha (`v0.0.1`)**. This page tracks what is implemented today versus what is designed and scheduled for upcoming phases.
+RTA is currently in **Early Alpha (`v0.0.1`)**. This page tracks what is implemented today versus what is designed and scheduled for upcoming phases.
 
 ---
 

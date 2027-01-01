@@ -1,6 +1,6 @@
 # Sending Telemetry
 
-Sutra natively speaks **OTLP/HTTP** (Protobuf and JSON, with optional `gzip` compression) on port `8080`:
+RTA natively speaks **OTLP/HTTP** (Protobuf and JSON, with optional `gzip` compression) on port `8080`:
 
 - **Traces:** `POST http://localhost:8080/v1/traces`
 - **Metrics:** `POST http://localhost:8080/v1/metrics`
@@ -101,7 +101,7 @@ export OTEL_SERVICE_NAME=my-service
 
 === "OpenTelemetry Collector"
 
-    Point an existing collector's `otlphttp` exporter at Sutra:
+    Point an existing collector's `otlphttp` exporter at RTA:
 
     ```yaml
     exporters:
@@ -149,7 +149,7 @@ export OTEL_SERVICE_NAME=my-service
               "timeUnixNano": "'"$(date +%s)000000000"'",
               "severityNumber": 9,
               "severityText": "INFO",
-              "body": {"stringValue": "Hello from Sutra!"}
+              "body": {"stringValue": "Hello from RTA!"}
             }]
           }]
         }]
@@ -160,7 +160,7 @@ export OTEL_SERVICE_NAME=my-service
 
 ## Backpressure & Limits
 
-Sutra protects itself under burst load with explicit HTTP status codes that standard OpenTelemetry SDKs and Collectors handle automatically:
+RTA protects itself under burst load with explicit HTTP status codes that standard OpenTelemetry SDKs and Collectors handle automatically:
 
 | Status | Meaning | Client Behavior |
 | :--- | :--- | :--- |

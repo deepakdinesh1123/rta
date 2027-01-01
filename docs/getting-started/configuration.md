@@ -1,6 +1,6 @@
 # Configuration
 
-Sutra is configured entirely through environment variables. Defaults work out of the box for local Docker Compose; override them for production PostgreSQL, AWS S3, or tighter resource budgets.
+RTA is configured entirely through environment variables. Defaults work out of the box for local Docker Compose; override them for production PostgreSQL, AWS S3, or tighter resource budgets.
 
 ## Core Server
 

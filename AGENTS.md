@@ -1,6 +1,6 @@
 # AGENTS.md — Agent Guidelines & Project Operating Manual
 
-Welcome to **Sutra** — a high-performance, self-hostable observability data pipeline built as a unified **Go Backend Service for OpenTelemetry traces, metrics, and logs**.
+Welcome to **RTA** — a high-performance, self-hostable observability data pipeline built as a unified **Go Backend Service for OpenTelemetry traces, metrics, and logs**.
 
 This document serves as the primary operational instruction manual for AI coding agents and human contributors working within this repository.
 

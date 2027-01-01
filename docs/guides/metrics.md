@@ -1,12 +1,12 @@
 # Metrics
 
-Sutra ingests OpenTelemetry **Gauges, Sums (Counters & UpDownCounters), Histograms, Exponential Histograms, and Summaries** into a unified DuckLake table and rolls them up using **two-stage (Time → Space) aggregation**.
+RTA ingests OpenTelemetry **Gauges, Sums (Counters & UpDownCounters), Histograms, Exponential Histograms, and Summaries** into a unified DuckLake table and rolls them up using **two-stage (Time → Space) aggregation**.
 
-![Sutra Metrics Explorer with Two-Stage Rollups and Server-Driven Unit Scaling](../assets/screenshots/metrics.png){ .rta-screenshot }
+![RTA Metrics Explorer with Two-Stage Rollups and Server-Driven Unit Scaling](../assets/screenshots/metrics.png){ .rta-screenshot }
 
 ## Accurate Two-Stage Rollups
 
-Naive `SUM()` queries over cumulative OpenTelemetry counters multiply values by scrape frequency (e.g., 6 scrapes per minute = 6× inflation). Sutra avoids this by separating time and space aggregation automatically:
+Naive `SUM()` queries over cumulative OpenTelemetry counters multiply values by scrape frequency (e.g., 6 scrapes per minute = 6× inflation). RTA avoids this by separating time and space aggregation automatically:
 
 1. **Stage 1 — Time Aggregation (per unique series & bucket)**:
    - **Monotonic Cumulative Counters** (e.g., `container.cpu.usage.total`, `http.server.requests`): computes reset-aware `LAG()` deltas summed per bucket — true per-bucket increase even across container restarts.

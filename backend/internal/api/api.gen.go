@@ -12,85 +12,47 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
-	"github.com/oapi-codegen/runtime"
 )
 
-// Defines values for ManifestRequestSignals.
+// Defines values for LogsQueryRequestAggregateBy.
 const (
-	ManifestRequestSignalsLogs    ManifestRequestSignals = "logs"
-	ManifestRequestSignalsMetrics ManifestRequestSignals = "metrics"
-	ManifestRequestSignalsTraces  ManifestRequestSignals = "traces"
+	Severity LogsQueryRequestAggregateBy = "severity"
 )
 
-// Valid indicates whether the value is a known member of the ManifestRequestSignals enum.
-func (e ManifestRequestSignals) Valid() bool {
+// Valid indicates whether the value is a known member of the LogsQueryRequestAggregateBy enum.
+func (e LogsQueryRequestAggregateBy) Valid() bool {
 	switch e {
-	case ManifestRequestSignalsLogs:
-		return true
-	case ManifestRequestSignalsMetrics:
-		return true
-	case ManifestRequestSignalsTraces:
+	case Severity:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for ManifestRequestTimePreset.
+// Defines values for MetricsQueryRequestAggregation.
 const (
-	All  ManifestRequestTimePreset = "all"
-	N14d ManifestRequestTimePreset = "14d"
-	N15m ManifestRequestTimePreset = "15m"
-	N1h  ManifestRequestTimePreset = "1h"
-	N24h ManifestRequestTimePreset = "24h"
-	N2h  ManifestRequestTimePreset = "2h"
-	N6h  ManifestRequestTimePreset = "6h"
-	N7d  ManifestRequestTimePreset = "7d"
+	Avg   MetricsQueryRequestAggregation = "avg"
+	Count MetricsQueryRequestAggregation = "count"
+	Max   MetricsQueryRequestAggregation = "max"
+	Min   MetricsQueryRequestAggregation = "min"
+	Sum   MetricsQueryRequestAggregation = "sum"
 )
 
-// Valid indicates whether the value is a known member of the ManifestRequestTimePreset enum.
-func (e ManifestRequestTimePreset) Valid() bool {
+// Valid indicates whether the value is a known member of the MetricsQueryRequestAggregation enum.
+func (e MetricsQueryRequestAggregation) Valid() bool {
 	switch e {
-	case All:
+	case Avg:
 		return true
-	case N14d:
+	case Count:
 		return true
-	case N15m:
+	case Max:
 		return true
-	case N1h:
+	case Min:
 		return true
-	case N24h:
-		return true
-	case N2h:
-		return true
-	case N6h:
-		return true
-	case N7d:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for ParquetFileMetaSignal.
-const (
-	ParquetFileMetaSignalLogs    ParquetFileMetaSignal = "logs"
-	ParquetFileMetaSignalMetrics ParquetFileMetaSignal = "metrics"
-	ParquetFileMetaSignalTraces  ParquetFileMetaSignal = "traces"
-)
-
-// Valid indicates whether the value is a known member of the ParquetFileMetaSignal enum.
-func (e ParquetFileMetaSignal) Valid() bool {
-	switch e {
-	case ParquetFileMetaSignalLogs:
-		return true
-	case ParquetFileMetaSignalMetrics:
-		return true
-	case ParquetFileMetaSignalTraces:
+	case Sum:
 		return true
 	default:
 		return false
@@ -115,12 +77,70 @@ func (e ReadyResponseStatus) Valid() bool {
 	}
 }
 
+// Defines values for TracesQueryRequestAggregateBy.
+const (
+	Latency    TracesQueryRequestAggregateBy = "latency"
+	Operations TracesQueryRequestAggregateBy = "operations"
+	Services   TracesQueryRequestAggregateBy = "services"
+	Summary    TracesQueryRequestAggregateBy = "summary"
+	Throughput TracesQueryRequestAggregateBy = "throughput"
+)
+
+// Valid indicates whether the value is a known member of the TracesQueryRequestAggregateBy enum.
+func (e TracesQueryRequestAggregateBy) Valid() bool {
+	switch e {
+	case Latency:
+		return true
+	case Operations:
+		return true
+	case Services:
+		return true
+	case Summary:
+		return true
+	case Throughput:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TracesQueryRequestStatusCode.
+const (
+	ERROR TracesQueryRequestStatusCode = "ERROR"
+	OK    TracesQueryRequestStatusCode = "OK"
+	UNSET TracesQueryRequestStatusCode = "UNSET"
+)
+
+// Valid indicates whether the value is a known member of the TracesQueryRequestStatusCode enum.
+func (e TracesQueryRequestStatusCode) Valid() bool {
+	switch e {
+	case ERROR:
+		return true
+	case OK:
+		return true
+	case UNSET:
+		return true
+	default:
+		return false
+	}
+}
+
 // ConfigResponse defines model for ConfigResponse.
 type ConfigResponse struct {
-	DefaultPreset string       `json:"default_preset"`
-	Environment   *string      `json:"environment,omitempty"`
-	Presets       []PresetItem `json:"presets"`
-	Version       *string      `json:"version,omitempty"`
+	DefaultPreset string               `json:"default_preset"`
+	Environment   *string              `json:"environment,omitempty"`
+	MetricsConfig MetricsDisplayConfig `json:"metrics_config"`
+	Presets       []PresetItem         `json:"presets"`
+	Version       *string              `json:"version,omitempty"`
+}
+
+// CustomQueryRequest defines model for CustomQueryRequest.
+type CustomQueryRequest struct {
+	Limit *int `json:"limit,omitempty"`
+
+	// Sql Custom analytical SQL query targeting rta_lake tables.
+	Sql       string    `json:"sql"`
+	TimeRange TimeRange `json:"time_range"`
 }
 
 // ErrorResponse defines model for ErrorResponse.
@@ -139,62 +159,54 @@ type HealthResponse struct {
 	Version       string   `json:"version"`
 }
 
-// ManifestRequest defines model for ManifestRequest.
-type ManifestRequest struct {
-	// EndTime End of queried time window (UTC).
-	EndTime *time.Time `json:"end_time,omitempty"`
+// LogsQueryRequest defines model for LogsQueryRequest.
+type LogsQueryRequest struct {
+	// AggregateBy Optional aggregation mode (e.g. severity for severity breakdown count).
+	AggregateBy *LogsQueryRequestAggregateBy `json:"aggregate_by,omitempty"`
+	Limit       *int                         `json:"limit,omitempty"`
 
-	// MaxFiles Maximum number of Parquet files to return per signal.
-	MaxFiles *int `json:"max_files,omitempty"`
+	// SearchQuery Substring or token search string matching log body or attributes.
+	SearchQuery *string `json:"search_query,omitempty"`
 
-	// Services Optional list of services to filter files by.
+	// Services Optional list of services to filter logs by.
 	Services *[]string `json:"services,omitempty"`
 
-	// Signals Telemetry signals requested.
-	Signals []ManifestRequestSignals `json:"signals"`
+	// Severity Optional severity level filters (e.g. ERROR, WARN).
+	Severity  *[]string `json:"severity,omitempty"`
+	TimeRange TimeRange `json:"time_range"`
 
-	// StartTime Start of queried time window (UTC).
-	StartTime *time.Time `json:"start_time,omitempty"`
-
-	// TimePreset Relative time preset if start_time/end_time not specified.
-	TimePreset *ManifestRequestTimePreset `json:"time_preset,omitempty"`
+	// TraceId Optional trace ID to fetch correlated logs.
+	TraceId *string `json:"trace_id,omitempty"`
 }
 
-// ManifestRequestSignals defines model for ManifestRequest.Signals.
-type ManifestRequestSignals string
+// LogsQueryRequestAggregateBy Optional aggregation mode (e.g. severity for severity breakdown count).
+type LogsQueryRequestAggregateBy string
 
-// ManifestRequestTimePreset Relative time preset if start_time/end_time not specified.
-type ManifestRequestTimePreset string
-
-// ManifestResponse defines model for ManifestResponse.
-type ManifestResponse struct {
-	Files       []ParquetFileMeta `json:"files"`
-	QueryWindow *struct {
-		EndTime   *time.Time `json:"end_time,omitempty"`
-		StartTime *time.Time `json:"start_time,omitempty"`
-	} `json:"query_window,omitempty"`
-	TotalBytes int64 `json:"total_bytes"`
-	TotalFiles int   `json:"total_files"`
+// MetricsDisplayConfig defines model for MetricsDisplayConfig.
+type MetricsDisplayConfig struct {
+	SeriesColors []string          `json:"series_colors"`
+	UnitScales   []UnitScaleConfig `json:"unit_scales"`
 }
 
-// ParquetFileMeta defines model for ParquetFileMeta.
-type ParquetFileMeta struct {
-	FileId  string     `json:"file_id"`
-	Key     string     `json:"key"`
-	MaxTime *time.Time `json:"max_time,omitempty"`
-	MinTime *time.Time `json:"min_time,omitempty"`
+// MetricsQueryRequest defines model for MetricsQueryRequest.
+type MetricsQueryRequest struct {
+	// Aggregation Aggregation function for rollups.
+	Aggregation *MetricsQueryRequestAggregation `json:"aggregation,omitempty"`
+	Limit       *int                            `json:"limit,omitempty"`
 
-	// ProxyUrl Relative or absolute authenticated backend storage proxy URL with HTTP Range support.
-	ProxyUrl string `json:"proxy_url"`
+	// MetricName Name of the metric to aggregate.
+	MetricName *string `json:"metric_name,omitempty"`
 
-	// RecordCount Estimated or exact record count in Parquet metadata.
-	RecordCount *int64                `json:"record_count,omitempty"`
-	Signal      ParquetFileMetaSignal `json:"signal"`
-	SizeBytes   int64                 `json:"size_bytes"`
+	// Services Optional list of services to filter metrics by.
+	Services *[]string `json:"services,omitempty"`
+
+	// StepSeconds Rollup bucket interval in seconds.
+	StepSeconds *int      `json:"step_seconds,omitempty"`
+	TimeRange   TimeRange `json:"time_range"`
 }
 
-// ParquetFileMetaSignal defines model for ParquetFileMeta.Signal.
-type ParquetFileMetaSignal string
+// MetricsQueryRequestAggregation Aggregation function for rollups.
+type MetricsQueryRequestAggregation string
 
 // PresetItem defines model for PresetItem.
 type PresetItem struct {
@@ -218,10 +230,65 @@ type ServicesResponse struct {
 	Services []string `json:"services"`
 }
 
-// GetStorageObjectParams defines parameters for GetStorageObject.
-type GetStorageObjectParams struct {
-	// Range HTTP byte range header (e.g. `bytes=0-1023` or `bytes=1024-`).
-	Range *string `json:"Range,omitempty"`
+// TimeRange defines model for TimeRange.
+type TimeRange struct {
+	// EndTimeUnixNano End timestamp in Unix nanoseconds (UTC).
+	EndTimeUnixNano int64 `json:"end_time_unix_nano"`
+
+	// StartTimeUnixNano Start timestamp in Unix nanoseconds (UTC).
+	StartTimeUnixNano int64 `json:"start_time_unix_nano"`
+}
+
+// TracesQueryRequest defines model for TracesQueryRequest.
+type TracesQueryRequest struct {
+	// AggregateBy Optional aggregation mode (latency histogram, system summary stats, per-service RED metrics, throughput timeline, or top operations).
+	AggregateBy *TracesQueryRequestAggregateBy `json:"aggregate_by,omitempty"`
+
+	// Limit Maximum number of spans/traces to return.
+	Limit *int `json:"limit,omitempty"`
+
+	// MaxDurationNano Maximum span duration filter in nanoseconds.
+	MaxDurationNano *int64 `json:"max_duration_nano,omitempty"`
+
+	// MinDurationNano Minimum span duration filter in nanoseconds.
+	MinDurationNano *int64 `json:"min_duration_nano,omitempty"`
+
+	// SearchQuery Optional text search filter across span_name, trace_id, or service_name.
+	SearchQuery *string `json:"search_query,omitempty"`
+
+	// Services Optional list of services to filter spans by.
+	Services *[]string `json:"services,omitempty"`
+
+	// StatusCode Optional status code filter.
+	StatusCode *TracesQueryRequestStatusCode `json:"status_code,omitempty"`
+
+	// StepSeconds Optional rollup bucket interval in seconds for throughput timeline aggregation.
+	StepSeconds *int      `json:"step_seconds,omitempty"`
+	TimeRange   TimeRange `json:"time_range"`
+
+	// TraceId Optional specific trace ID for waterfall lookup.
+	TraceId *string `json:"trace_id,omitempty"`
+}
+
+// TracesQueryRequestAggregateBy Optional aggregation mode (latency histogram, system summary stats, per-service RED metrics, throughput timeline, or top operations).
+type TracesQueryRequestAggregateBy string
+
+// TracesQueryRequestStatusCode Optional status code filter.
+type TracesQueryRequestStatusCode string
+
+// UnitScaleConfig defines model for UnitScaleConfig.
+type UnitScaleConfig struct {
+	Kind            string              `json:"kind"`
+	Prefix          *string             `json:"prefix,omitempty"`
+	Steps           []UnitScaleStep     `json:"steps"`
+	UnitMultipliers *map[string]float64 `json:"unit_multipliers,omitempty"`
+	Units           []string            `json:"units"`
+}
+
+// UnitScaleStep defines model for UnitScaleStep.
+type UnitScaleStep struct {
+	Divisor float64 `json:"divisor"`
+	Suffix  string  `json:"suffix"`
 }
 
 // IngestLogsJSONBody defines parameters for IngestLogs.
@@ -233,8 +300,17 @@ type IngestMetricsJSONBody = map[string]interface{}
 // IngestTracesJSONBody defines parameters for IngestTraces.
 type IngestTracesJSONBody = map[string]interface{}
 
-// GetQueryManifestJSONRequestBody defines body for GetQueryManifest for application/json ContentType.
-type GetQueryManifestJSONRequestBody = ManifestRequest
+// QueryLogsJSONRequestBody defines body for QueryLogs for application/json ContentType.
+type QueryLogsJSONRequestBody = LogsQueryRequest
+
+// QueryMetricsJSONRequestBody defines body for QueryMetrics for application/json ContentType.
+type QueryMetricsJSONRequestBody = MetricsQueryRequest
+
+// ExecuteCustomQueryJSONRequestBody defines body for ExecuteCustomQuery for application/json ContentType.
+type ExecuteCustomQueryJSONRequestBody = CustomQueryRequest
+
+// QueryTracesJSONRequestBody defines body for QueryTraces for application/json ContentType.
+type QueryTracesJSONRequestBody = TracesQueryRequest
 
 // IngestLogsJSONRequestBody defines body for IngestLogs for application/json ContentType.
 type IngestLogsJSONRequestBody = IngestLogsJSONBody
@@ -253,18 +329,24 @@ type ServerInterface interface {
 	// GetHealth Service Health Check
 	// (GET /api/v1/health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
-	// GetQueryManifest Query Parquet File Manifest with Proxy URLs
-	// (POST /api/v1/query/manifest)
-	GetQueryManifest(w http.ResponseWriter, r *http.Request)
+	// QueryLogs Query Logs
+	// (POST /api/v1/logs)
+	QueryLogs(w http.ResponseWriter, r *http.Request)
+	// QueryMetrics Query Metrics
+	// (POST /api/v1/metrics)
+	QueryMetrics(w http.ResponseWriter, r *http.Request)
+	// ExecuteCustomQuery Execute Custom SQL Query
+	// (POST /api/v1/query)
+	ExecuteCustomQuery(w http.ResponseWriter, r *http.Request)
 	// GetReadiness Service Readiness Probe
 	// (GET /api/v1/ready)
 	GetReadiness(w http.ResponseWriter, r *http.Request)
 	// GetServices List Monitored Services
 	// (GET /api/v1/services)
 	GetServices(w http.ResponseWriter, r *http.Request)
-	// GetStorageObject Streaming Byte-Range Storage Proxy
-	// (GET /api/v1/storage/{path})
-	GetStorageObject(w http.ResponseWriter, r *http.Request, path string, params GetStorageObjectParams)
+	// QueryTraces Query Traces
+	// (POST /api/v1/traces)
+	QueryTraces(w http.ResponseWriter, r *http.Request)
 	// IngestLogs OTLP/HTTP Logs Ingestion
 	// (POST /v1/logs)
 	IngestLogs(w http.ResponseWriter, r *http.Request)
@@ -292,9 +374,21 @@ func (_ Unimplemented) GetHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetQueryManifest Query Parquet File Manifest with Proxy URLs
-// (POST /api/v1/query/manifest)
-func (_ Unimplemented) GetQueryManifest(w http.ResponseWriter, r *http.Request) {
+// QueryLogs Query Logs
+// (POST /api/v1/logs)
+func (_ Unimplemented) QueryLogs(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// QueryMetrics Query Metrics
+// (POST /api/v1/metrics)
+func (_ Unimplemented) QueryMetrics(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExecuteCustomQuery Execute Custom SQL Query
+// (POST /api/v1/query)
+func (_ Unimplemented) ExecuteCustomQuery(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -310,9 +404,9 @@ func (_ Unimplemented) GetServices(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetStorageObject Streaming Byte-Range Storage Proxy
-// (GET /api/v1/storage/{path})
-func (_ Unimplemented) GetStorageObject(w http.ResponseWriter, r *http.Request, path string, params GetStorageObjectParams) {
+// QueryTraces Query Traces
+// (POST /api/v1/traces)
+func (_ Unimplemented) QueryTraces(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -371,11 +465,39 @@ func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
-// GetQueryManifest operation middleware
-func (siw *ServerInterfaceWrapper) GetQueryManifest(w http.ResponseWriter, r *http.Request) {
+// QueryLogs operation middleware
+func (siw *ServerInterfaceWrapper) QueryLogs(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetQueryManifest(w, r)
+		siw.Handler.QueryLogs(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// QueryMetrics operation middleware
+func (siw *ServerInterfaceWrapper) QueryMetrics(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.QueryMetrics(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExecuteCustomQuery operation middleware
+func (siw *ServerInterfaceWrapper) ExecuteCustomQuery(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExecuteCustomQuery(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -413,47 +535,11 @@ func (siw *ServerInterfaceWrapper) GetServices(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
-// GetStorageObject operation middleware
-func (siw *ServerInterfaceWrapper) GetStorageObject(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "path" -------------
-	var path string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "path", chi.URLParam(r, "path"), &path, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetStorageObjectParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "Range" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("Range")]; found {
-		var Range string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Range", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "Range", valueList[0], &Range, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Range", Err: err})
-			return
-		}
-
-		params.Range = &Range
-
-	}
+// QueryTraces operation middleware
+func (siw *ServerInterfaceWrapper) QueryTraces(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetStorageObject(w, r, path, params)
+		siw.Handler.QueryTraces(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -631,10 +717,16 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/config", wrapper.GetConfig)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/query/manifest", wrapper.GetQueryManifest)
+		r.Post(options.BaseURL+"/api/v1/traces", wrapper.QueryTraces)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/storage/{path}", wrapper.GetStorageObject)
+		r.Post(options.BaseURL+"/api/v1/metrics", wrapper.QueryMetrics)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/logs", wrapper.QueryLogs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/query", wrapper.ExecuteCustomQuery)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/traces", wrapper.IngestTraces)
@@ -654,56 +746,63 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"3X28+/8AAAD//w==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

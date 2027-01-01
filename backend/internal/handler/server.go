@@ -13,26 +13,23 @@ type Server struct {
 	HealthHandler   *HealthHandler
 	ServicesHandler *ServicesHandler
 	ConfigHandler   *ConfigHandler
-	ManifestHandler *ManifestHandler
-	StorageHandler  *StorageHandler
 	OTLPHandler     *OTLPHandler
+	QueryHandler    *QueryHandler
 }
 
 // NewServer creates a new Server implementing api.ServerInterface.
 func NewServer(
 	health *HealthHandler,
 	services *ServicesHandler,
-	manifest *ManifestHandler,
-	storage *StorageHandler,
 	otlp *OTLPHandler,
+	query *QueryHandler,
 ) *Server {
 	return &Server{
 		HealthHandler:   health,
 		ServicesHandler: services,
 		ConfigHandler:   NewConfigHandler(),
-		ManifestHandler: manifest,
-		StorageHandler:  storage,
 		OTLPHandler:     otlp,
+		QueryHandler:    query,
 	}
 }
 
@@ -56,14 +53,24 @@ func (s *Server) GetConfig(w http.ResponseWriter, r *http.Request) {
 	s.ConfigHandler.ServeHTTP(w, r)
 }
 
-// GetQueryManifest handles POST /api/v1/query/manifest.
-func (s *Server) GetQueryManifest(w http.ResponseWriter, r *http.Request) {
-	s.ManifestHandler.ServeHTTP(w, r)
+// QueryTraces handles POST /api/v1/traces.
+func (s *Server) QueryTraces(w http.ResponseWriter, r *http.Request) {
+	s.QueryHandler.ServeTraces(w, r)
 }
 
-// GetStorageObject handles GET /api/v1/storage/{path}.
-func (s *Server) GetStorageObject(w http.ResponseWriter, r *http.Request, path string, params api.GetStorageObjectParams) {
-	s.StorageHandler.ServeObject(w, r, path, params)
+// QueryMetrics handles POST /api/v1/metrics.
+func (s *Server) QueryMetrics(w http.ResponseWriter, r *http.Request) {
+	s.QueryHandler.ServeMetrics(w, r)
+}
+
+// QueryLogs handles POST /api/v1/logs.
+func (s *Server) QueryLogs(w http.ResponseWriter, r *http.Request) {
+	s.QueryHandler.ServeLogs(w, r)
+}
+
+// ExecuteCustomQuery handles POST /api/v1/query.
+func (s *Server) ExecuteCustomQuery(w http.ResponseWriter, r *http.Request) {
+	s.QueryHandler.ServeCustomQuery(w, r)
 }
 
 // IngestTraces handles POST /v1/traces.

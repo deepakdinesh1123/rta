@@ -1,24 +1,46 @@
 services:
   seaweedfs:
-    image: chrislusf/seaweedfs:latest
+    image: chrislusf/seaweedfs:4.48
     command: "server -s3 -dir=/data -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json"
     ports:
-      - "8333:8333" # S3 API
-      - "8888:8888" # Filer UI & HTTP
-      - "9333:9333" # Master
+      - "127.0.0.1:8333:8333" # S3 API (local dev only)
+      - "127.0.0.1:8888:8888" # Filer UI & HTTP (local dev only)
+      - "127.0.0.1:9333:9333" # Master (local dev only)
     volumes:
       - seaweed_data:/data
     configs:
       - source: s3-config
         target: /etc/seaweedfs/s3.json
+    healthcheck:
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://127.0.0.1:8333/"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
     restart: unless-stopped
+
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:4.48
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        out=$$(echo 's3.bucket.create -name rta-telemetry' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 2>&1)
+        rc=$$?
+        echo "$$out"
+        if [ $$rc -ne 0 ] && ! echo "$$out" | grep -qi 'already exists'; then
+          exit $$rc
+        fi
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    restart: "no"
 
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     ports:
-      - "8080:8080" # Backend API & Storage Proxy
+      - "8080:8080" # Backend API & OTLP Ingestion
     environment:
       - HOST=0.0.0.0
       - PORT=8080
@@ -30,10 +52,13 @@ services:
       - S3_FORCE_PATH_STYLE=true
       - AWS_ACCESS_KEY_ID=any
       - AWS_SECRET_ACCESS_KEY=any
+      - SPOOL_DIRECTORY=/data/spool
+      - CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
     volumes:
       - backend_data:/data
     depends_on:
-      - seaweedfs
+      seaweedfs-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   dashboard:
@@ -43,7 +68,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
 
   telemetrygen:
@@ -55,7 +81,8 @@ services:
     environment:
       - OTLP_ENDPOINT=http://backend:8080
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 configs:
   s3-config:
@@ -76,21 +103,6 @@ configs:
               "Write",
               "List",
               "Tagging"
-            ]
-          },
-          {
-            "name": "anonymous",
-            "credentials": [
-              {
-                "accessKey": "",
-                "secretKey": ""
-              }
-            ],
-            "actions": [
-              "Read:rta-telemetry",
-              "List:rta-telemetry",
-              "Read:rta-telemetry/*",
-              "List:rta-telemetry/*"
             ]
           }
         ]

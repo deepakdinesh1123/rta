@@ -4,33 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/deepakdinesh1123/rta/backend/internal/api"
-	rtaS3 "github.com/deepakdinesh1123/rta/backend/internal/s3"
+	"github.com/deepakdinesh1123/rta/backend/internal/service"
 )
 
 // HealthHandler handles /api/v1/health and /api/v1/ready endpoints.
 type HealthHandler struct {
-	startTime time.Time
-	s3Client  *rtaS3.Client
-	spoolDir  string
-	version   string
+	startTime     time.Time
+	healthService service.HealthService
+	version       string
 }
 
 // NewHealthHandler initializes a new HealthHandler.
-func NewHealthHandler(s3Client *rtaS3.Client, spoolDir string, version string) *HealthHandler {
+func NewHealthHandler(healthService service.HealthService, version string) *HealthHandler {
 	if version == "" {
 		version = "1.0.0"
 	}
 	return &HealthHandler{
-		startTime: time.Now(),
-		s3Client:  s3Client,
-		spoolDir:  spoolDir,
-		version:   version,
+		startTime:     time.Now(),
+		healthService: healthService,
+		version:       version,
 	}
 }
 
@@ -60,51 +56,21 @@ func (h *HealthHandler) ServeReady(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	checks := make(map[string]bool)
-	isReady := true
+	status := h.healthService.CheckDependencies(ctx)
 
-	// 1. Check S3 object store
-	if err := h.s3Client.CheckReadiness(ctx); err != nil {
-		checks["s3_storage"] = false
-		isReady = false
-	} else {
-		checks["s3_storage"] = true
-	}
-
-	// 2. Check local spool directory writeability
-	if err := checkSpoolDir(h.spoolDir); err != nil {
-		checks["spool_disk"] = false
-		isReady = false
-	} else {
-		checks["spool_disk"] = true
-	}
-
-	status := api.Ready
+	apiStatus := api.Ready
 	httpStatus := http.StatusOK
-	if !isReady {
-		status = api.NotReady
+	if !status.IsReady {
+		apiStatus = api.NotReady
 		httpStatus = http.StatusServiceUnavailable
 	}
 
 	resp := api.ReadyResponse{
-		Status: status,
-		Checks: checks,
+		Status: apiStatus,
+		Checks: status.Checks,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(httpStatus)
 	_ = json.NewEncoder(w).Encode(resp)
 }
-
-func checkSpoolDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	testFile := filepath.Join(dir, ".readiness_probe")
-	if err := os.WriteFile(testFile, []byte("ok"), 0o600); err != nil {
-		return err
-	}
-	_ = os.Remove(testFile)
-	return nil
-}
-

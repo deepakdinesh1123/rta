@@ -14,6 +14,9 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 )
 
+// TraceIDColumn is the column name that receives a Parquet bloom filter.
+const TraceIDColumn = "trace_id"
+
 // ParquetWriter handles atomic Parquet file generation for Arrow record batches.
 type ParquetWriter struct {
 	outputDir   string
@@ -76,11 +79,22 @@ func (pw *ParquetWriter) WriteAtomic(signal string, filename string, batch arrow
 	}()
 
 	codec := parseCompression(pw.compression)
-	writerProps := parquet.NewWriterProperties(
+	propOpts := []parquet.WriterProperty{
 		parquet.WithCompression(codec),
 		parquet.WithDictionaryDefault(true),
-		parquet.WithDataPageSize(1024*1024),
-	)
+		parquet.WithDataPageSize(1024 * 1024),
+	}
+	// Bloom filter on trace_id lets DuckDB skip row groups on equality lookups, since
+	// random trace IDs give useless min/max statistics.
+	if fields := batch.Schema().FieldIndices(TraceIDColumn); len(fields) > 0 {
+		ndv := max(batch.NumRows(), 1)
+		propOpts = append(propOpts,
+			parquet.WithBloomFilterEnabledFor(TraceIDColumn, true),
+			parquet.WithBloomFilterFPPFor(TraceIDColumn, 0.01),
+			parquet.WithBloomFilterNDVFor(TraceIDColumn, ndv),
+		)
+	}
+	writerProps := parquet.NewWriterProperties(propOpts...)
 	arrowWriterProps := pqarrow.DefaultWriterProps()
 
 	syncWriter := &syncFileWriter{file: tmpFile}
@@ -125,4 +139,3 @@ func parseCompression(comp string) compress.Compression {
 		return compress.Codecs.Snappy
 	}
 }
-

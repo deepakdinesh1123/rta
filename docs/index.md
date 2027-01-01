@@ -19,15 +19,17 @@ Detailed architectural concepts, component boundaries, state machines, and lifec
 5. [05. File Rotation & Memory Management Design](design/05-rotation-and-memory-management.md)
    - Segment rotation triggers (size, time, span count), bounded queues, upstream backpressure cascade, and graceful shutdown.
 6. [06. Future Phases Architecture](design/06-future-phases.md)
-   - S3-compatible object storage adapter, SeaweedFS evaluation, file manifest API, DuckDB-Wasm in-browser query execution, restart-safe compaction, DuckLake lakehouse catalog, and session replay frontend observability.
+   - S3-compatible object storage adapter, SeaweedFS evaluation, file manifest API, server query service, restart-safe compaction, DuckLake lakehouse catalog, and session replay frontend observability.
 7. [07. Metrics Schema & Arrow Mapping Design](design/07-metrics-schema-and-arrow-mapping.md)
    - Ingestion and normalization of `pmetric.Metrics`, unified Arrow columnar table for Gauges, Sums, and Histograms, and time-series DuckDB rollups.
 8. [08. Web Dashboard Architecture](design/08-web-dashboard-architecture.md)
-   - DuckDB-Wasm in-browser analytics engine, dual charting strategy (uPlot + ECharts), HTTP Range requests over S3, and interactive trace waterfall visualization.
+   - Thin-client dashboard rendering Apache Arrow IPC results from the server query API, Observable Plot charting, and interaction patterns.
 9. [09. Logs Schema & Arrow Mapping Design](design/09-logs-schema-and-arrow-mapping.md)
    - Ingestion and normalization of `plog.Logs`, 16-column Arrow schema, polymorphic JSON bodies, and trace-to-log correlation.
-10. [10. Backend Service & Authenticated Storage Proxy](design/10-backend-service-and-storage-proxy.md)
-   - Private S3 security model, Chi router architecture, streaming byte-range storage proxy with in-memory footer caching, and OpenObserve-style direct OTLP ingestion engine.
+10. [10. Backend Service & Query API Design](design/10-backend-service-and-storage-proxy.md)
+   - Private S3 security model, Chi router architecture, OpenObserve-style direct OTLP ingestion, and query API surface (legacy storage proxy superseded).
+11. [11. Server Query Service](design/11-server-query-service.md)
+   - Server-only query execution over `POST /api/v1/query` with typed query kinds, bounded native DuckDB executor, Arrow IPC results, admission control, and thin-client dashboard.
 
 ---
 
@@ -50,5 +52,5 @@ Concrete engineering parameters, binary protocols, configuration structures, and
 7. [Testing & Benchmarking Guide](tech/testing-and-benchmarking-guide.md)
    - Automated unit, integration, and crash recovery test suites, `telemetrygen` instructions (traces, metrics, logs), and benchmark reporting standards.
 8. [Dashboard Technical Specification & Protocols](tech/dashboard-tech-spec.md)
-   - Pinned dependencies, Web Worker query protocols for DuckDB-Wasm, S3 HTTP Range headers, and TypeScript interfaces.
+   - Pinned dependencies, the `runQuery` protocol over `POST /api/v1/query` with Arrow IPC results, chart spec schema, and TypeScript interfaces.
 

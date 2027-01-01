@@ -16,7 +16,7 @@ flowchart LR
     IngestHandler --> ArrowConv["LogsToRecordBatch\n(16-column Arrow Table)"]
     ArrowConv --> ParquetAtomic["Atomic Parquet Writer\n(/output/logs/*.tmp.parquet -> rename)"]
     ParquetAtomic --> S3Upload["S3 Streaming Uploader\n(s3://rta-telemetry/logs/...)"]
-    S3Upload --> DuckDBWasm["DuckDB & DuckDB-Wasm\n(Vectorized Scan & Trace Joins)"]
+    S3Upload --> ServerQuery["Native DuckDB Executor & Server Query\n(Vectorized Scan & Trace Joins)"]
 ```
 
 ---
@@ -27,7 +27,7 @@ The logs table employs a typed, columnar layout that minimizes storage footprint
 
 | Column | Arrow Type | Nullable | Description |
 | :--- | :--- | :---: | :--- |
-| `schema_version` | `Int32` | No | Schema version constant (currently `1`). |
+| `schema_version` | `Int32` | No | Schema version constant (currently `2`). |
 | `timestamp_unix_nano` | `Int64` | No | Log event generation timestamp in nanoseconds since Unix epoch. Falls back to observed timestamp if unset. |
 | `observed_timestamp_unix_nano` | `Int64` | No | Nanoseconds when the log was captured/observed by the ingestion service. |
 | `severity_number` | `Int32` | No | Numerical OpenTelemetry severity (1-24), allowing range filters (`>= 17` for Errors). |
@@ -43,6 +43,7 @@ The logs table employs a typed, columnar layout that minimizes storage footprint
 | `scope_name` | `String` | Yes | OpenTelemetry instrumentation scope / logger name. |
 | `scope_version` | `String` | Yes | Version of the instrumentation scope. |
 | `scope_attributes_json` | `String` | Yes | Canonical JSON representation of scope attributes. |
+| `body_tokens` | `List<String>` | Yes | Distinct lowercase alphanumeric tokens of `body_string` (length 2-64, max 128 per record). Term search: `list_contains(body_tokens, lower('timeout'))`. Whole-token match only, not substring; use `body_string ILIKE` for substring. Files written with schema version 1 lack this column. |
 
 ---
 
@@ -80,3 +81,11 @@ WHERE t.status_code = 'ERROR';
 
 In the RTA Web Dashboard, clicking `Trace` on any log entry immediately jumps to that trace's waterfall, and opening a span's inspector drawer provides a `View Correlated Logs` shortcut back to the log stream.
 
+
+---
+
+## Scan Reduction: Bloom Filters & Token Column
+
+- **`trace_id` bloom filter**: Parquet writers enable a split-block bloom filter (FPP 0.01) on `trace_id` for traces and logs. Random trace IDs yield useless min/max statistics, so DuckDB uses the bloom filter to skip row groups on `trace_id = '...'` lookups.
+- **`body_tokens`**: A term search can read this small dictionary-encoded column instead of `body_string`. No bloom filter is written on it, because DuckDB does not push bloom filters down into list elements.
+- Compaction sorted by `service_name`, then time, is deferred to a future phase.

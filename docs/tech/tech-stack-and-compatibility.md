@@ -11,7 +11,9 @@
 | **Apache Arrow Go** | In-Memory Columnar Engine | `github.com/apache/arrow-go/v18` | Use official v18 module; avoid deprecated `arrow/go/vXX` paths. |
 | **Parquet Engine** | Columnar On-Disk Format | `apache-arrow-go/v18/parquet/pqarrow` | Native Arrow RecordBatch to Parquet file writer. |
 | **DuckDB CLI** | Validation Engine | `v1.1.0+` | Direct verification of output `.parquet` files. |
-| **DuckDB-Wasm** | In-Browser Query Engine | `v1.29+` | Zero-copy SQL execution in client browser over HTTP byte-range requests. |
+| **go-duckdb** | Server Query & DuckLake Engine | `v2.4+` | Bounded in-process DuckDB executor over DuckLake catalog (`CGO_ENABLED=1`). |
+| **Apache Arrow JS** | Frontend IPC Deserializer | `^19.0.0` | Decodes server Arrow IPC streams directly into zero-copy columnar tables. |
+| **Observable Plot** | Dashboard Visualization Engine | `^0.6.16` | Declarative charting rendering Arrow columns directly. |
 | **SeaweedFS** | Local S3 Emulation | `v3.80+` | Recommended local S3 test store; Apache-2.0, HTTP range request support. |
 | **telemetrygen** | Synthetic Workload Generator | Custom `cmd/telemetrygen` | Streams realistic traces, metrics, and logs to `http://127.0.0.1:8080/v1/*`. |
 | **devenv / Nix** | Hermetic Development Env | `devenv 2.3.1+` | Provisions Go, oapi-codegen, DuckDB, linters, and tools hermetically. |
@@ -40,9 +42,10 @@ The project utilizes `github.com/apache/arrow-go/v18`:
   - `github.com/apache/arrow-go/v18/parquet/pqarrow` (Direct Arrow-to-Parquet writer)
 
 ### Compatibility Checks
-- **Memory Allocation**: Must use `memory.NewGoAllocator()` to avoid CGO dependencies.
-- **DuckDB Compatibility**: Parquet files written by `pqarrow` with standard dictionary encoding and Snappy/ZSTD compression are natively readable by DuckDB 1.0+ and DuckDB-Wasm.
-- **CGO Disabled**: Build with `CGO_ENABLED=0` to ensure static binaries and cross-platform portability.
+- **Memory Allocation**: Must use `memory.NewGoAllocator()` for Arrow Go buffers.
+- **DuckDB Compatibility**: Parquet files written by `pqarrow` with standard dictionary encoding and Snappy/ZSTD compression are natively readable by DuckDB 1.0+ and DuckLake.
+- **CGO Enabled**: Build with `CGO_ENABLED=1` for in-process DuckDB / DuckLake integration (`go-duckdb/v2`).
+- **Server-Only Querying**: S3 and Parquet remain private; queries run via `POST /api/v1/query` and the dashboard receives Arrow IPC streams.
 
 ---
 

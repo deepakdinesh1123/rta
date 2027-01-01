@@ -1,17 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { dbClient } from '../../db/mosaic';
-import { queries, TimeRangeFilter } from '../../db/queries';
-import { resolveStorageUrls } from '../../db/sources';
-import { MetricTimeSeries } from './MetricTimeSeries';
-import {
-  Activity,
-  BarChart2,
-  TrendingUp,
-  Hash,
-  RefreshCw,
-  Search,
-  Server,
-} from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { runMetrics, tableToObjects, timeFilterToTimeRange, TimeRangeFilter } from '@/db/queryClient';
+import { MetricsDisplayConfig } from '@/db/sources';
+import { MetricTimeSeries, formatMetricValue } from './MetricTimeSeries';
+import { RefreshCw, Search, ChevronDown, Check, X } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 interface MetricsExplorerProps {
   endpoint?: string;
@@ -21,6 +18,7 @@ interface MetricsExplorerProps {
   bucket?: string;
   timeFilter?: TimeRangeFilter;
   refreshTrigger: number;
+  metricsConfig?: MetricsDisplayConfig;
 }
 
 interface MetricMeta {
@@ -29,6 +27,8 @@ interface MetricMeta {
   metric_unit: string;
 }
 
+type AggregationFn = 'avg' | 'sum' | 'min' | 'max' | 'count';
+
 export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
   endpoint,
   services,
@@ -36,50 +36,59 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
   onServiceChange,
   timeFilter,
   refreshTrigger,
+  metricsConfig,
 }) => {
   const [metricList, setMetricList] = useState<MetricMeta[]>([]);
   const [selectedMetric, setSelectedMetric] = useState<string>('');
+  const [aggregation, setAggregation] = useState<AggregationFn>('avg');
   const [seriesData, setSeriesData] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [metricPickerOpen, setMetricPickerOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Load available metrics
   const loadMetricList = async () => {
     try {
-      const urls = await resolveStorageUrls('metrics', endpoint || '', timeFilter, selectedService);
-      if (urls.length === 0) {
-        setMetricList([]);
-        setSelectedMetric('');
-        setSeriesData([]);
-        return;
+      const timeRange = timeFilterToTimeRange(timeFilter);
+      const svcs = selectedService && selectedService !== 'ALL' ? [selectedService] : undefined;
+
+      const table = await runMetrics({ time_range: timeRange, services: svcs });
+      const rawRows = tableToObjects<MetricMeta>(table);
+      const dedupedMap = new Map<string, MetricMeta>();
+      for (const row of rawRows) {
+        if (!row.metric_name) continue;
+        const existing = dedupedMap.get(row.metric_name);
+        if (!existing || (!existing.metric_unit && row.metric_unit)) {
+          dedupedMap.set(row.metric_name, row);
+        }
       }
-      const sql = queries.fetchMetricNames(selectedService, timeFilter, urls);
-      const res = await dbClient.query<MetricMeta>(sql);
-      setMetricList(res.rows);
-      if (
-        res.rows.length > 0 &&
-        (!selectedMetric || !res.rows.some((m) => m.metric_name === selectedMetric))
-      ) {
-        setSelectedMetric(res.rows[0].metric_name);
+      const rows = Array.from(dedupedMap.values()).sort((a, b) =>
+        a.metric_name.localeCompare(b.metric_name)
+      );
+      setMetricList(rows);
+      if (rows.length > 0 && (!selectedMetric || !rows.some((m) => m.metric_name === selectedMetric))) {
+        setSelectedMetric(rows[0].metric_name);
       }
     } catch (err) {
       console.error('Failed to load metric list:', err);
     }
   };
 
-  // Load series data for selected metric
   const loadSeries = async () => {
     if (!selectedMetric) return;
     setIsLoading(true);
     try {
-      const urls = await resolveStorageUrls('metrics', endpoint || '', timeFilter, selectedService);
-      if (urls.length === 0) {
-        setSeriesData([]);
-        return;
-      }
-      const sql = queries.fetchMetricSeries(selectedMetric, selectedService, timeFilter, urls);
-      const res = await dbClient.query(sql);
-      setSeriesData(res.rows);
+      const timeRange = timeFilterToTimeRange(timeFilter);
+      const svcs = selectedService && selectedService !== 'ALL' ? [selectedService] : undefined;
+
+      const table = await runMetrics({
+        time_range: timeRange,
+        services: svcs,
+        metric_name: selectedMetric,
+        aggregation,
+        step_seconds: 60,
+      });
+      setSeriesData(tableToObjects(table));
     } catch (err) {
       console.error('Failed to query metric series:', err);
     } finally {
@@ -93,23 +102,28 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
 
   useEffect(() => {
     loadSeries();
-  }, [endpoint, selectedMetric, selectedService, timeFilter, refreshTrigger]);
+  }, [endpoint, selectedMetric, aggregation, selectedService, timeFilter, refreshTrigger]);
 
-  const filteredMetrics = metricList.filter((m) =>
-    m.metric_name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredMetrics = metricList.filter((m) => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      m.metric_name.toLowerCase().includes(q) ||
+      (m.metric_type && m.metric_type.toLowerCase().includes(q)) ||
+      (m.metric_unit && m.metric_unit.toLowerCase().includes(q))
+    );
+  });
 
-  // If search filters down the list and current selection is not in view, select first match
   useEffect(() => {
-    if (searchTerm && filteredMetrics.length > 0 && !filteredMetrics.some((m) => m.metric_name === selectedMetric)) {
-      setSelectedMetric(filteredMetrics[0].metric_name);
+    if (metricPickerOpen) {
+      const id = requestAnimationFrame(() => searchInputRef.current?.focus());
+      return () => cancelAnimationFrame(id);
     }
-  }, [searchTerm, filteredMetrics, selectedMetric]);
+  }, [metricPickerOpen]);
 
   const currentMeta = metricList.find((m) => m.metric_name === selectedMetric);
-  const isSum = currentMeta?.metric_type === 'SUM';
+  const isSum = aggregation === 'sum';
 
-  // Compute summary stats
   const values = seriesData.map((d) => Number(d.value) || 0);
   const totalPoints = seriesData.reduce((acc, d) => acc + (Number(d.point_count) || 1), 0);
   const latest = values.length > 0 ? values[values.length - 1] : 0;
@@ -118,177 +132,213 @@ export const MetricsExplorer: React.FC<MetricsExplorerProps> = ({
   const max = values.length > 0 ? Math.max(...values) : 0;
   const min = values.length > 0 ? Math.min(...values) : 0;
 
-  const formatStatValue = (val: number): string => {
-    if (val === null || val === undefined || isNaN(val)) return '—';
-    if (val === 0) return '0';
-    const abs = Math.abs(val);
-    const prefix = currentMeta?.metric_unit === 'USD' || currentMeta?.metric_unit === '$' ? '$' : '';
-    if (abs < 0.01) {
-      return prefix + val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
-    }
-    if (abs < 1) {
-      return prefix + val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-    }
-    if (Number.isInteger(val)) {
-      return prefix + val.toLocaleString();
-    }
-    return prefix + val.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  };
+  const formatStatValue = (val: number): string =>
+    formatMetricValue(val, currentMeta?.metric_unit, metricsConfig);
 
   return (
-    <div className="space-y-6">
-      {/* Page Title & Breadcrumb */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-mono text-slate-400 mb-0.5">
-            <span>Metrics</span>
-            <span>/</span>
-            <span className="text-indigo-400 font-semibold">Time Series Query Studio</span>
-          </div>
-          <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-            Metrics Explorer
-            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono font-normal">
-              {metricList.length} Metric Series Available
-            </span>
-          </h1>
-        </div>
-
-        {/* Search / Filter Input */}
-        <div className="relative w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search metrics..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
-          />
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-base font-semibold tracking-tight text-foreground">Metrics</h1>
+          <Badge variant="secondary" className="tabular-nums">
+            {metricList.length}
+          </Badge>
         </div>
       </div>
 
-      {/* Metric & Service Selector Toolbar (Grafana / Datadog style) */}
-      <div className="flex flex-wrap items-center justify-between bg-slate-900/80 p-3 rounded-xl border border-slate-800 gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Service Dropdown directly in toolbar */}
-          <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs">
-            <Server className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-slate-400 font-medium">Service:</span>
-            <select
-              value={selectedService}
-              onChange={(e) => onServiceChange(e.target.value)}
-              className="bg-transparent text-slate-200 text-xs font-medium focus:outline-none cursor-pointer pr-1"
-            >
-              <option value="ALL" className="bg-slate-900 text-slate-200">
-                All Services ({services.length})
-              </option>
+      {/* Query Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-border bg-card px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Select value={selectedService} onValueChange={onServiceChange}>
+            <SelectTrigger className="w-[170px] h-7">
+              <SelectValue placeholder="All Services" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ALL">All Services ({services.length})</SelectItem>
               {services.map((svc) => (
-                <option key={svc} value={svc} className="bg-slate-900 text-slate-200">
+                <SelectItem key={svc} value={svc}>
                   {svc}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-          </div>
+            </SelectContent>
+          </Select>
 
-          {/* Metric Dropdown */}
-          <div className="flex items-center gap-1.5">
-            <label className="text-xs text-slate-400 font-medium">Metric:</label>
-            <select
-              value={selectedMetric}
-              onChange={(e) => setSelectedMetric(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
-            >
-              {filteredMetrics.map((m) => (
-                <option key={m.metric_name} value={m.metric_name}>
-                  {m.metric_name} ({m.metric_type})
-                </option>
-              ))}
-            </select>
-          </div>
+          <Popover open={metricPickerOpen} onOpenChange={setMetricPickerOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                role="combobox"
+                aria-expanded={metricPickerOpen}
+                className="w-[300px] h-7 justify-between px-2.5 font-mono text-xs font-normal"
+              >
+                <span className="truncate">
+                  {selectedMetric || 'Select metric...'}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60 ml-2" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-[360px] p-0">
+              <div className="flex items-center border-b border-border px-2.5 py-2 gap-1.5">
+                <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <Input
+                  ref={searchInputRef}
+                  type="text"
+                  placeholder="Search metrics..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && filteredMetrics.length > 0) {
+                      e.preventDefault();
+                      setSelectedMetric(filteredMetrics[0].metric_name);
+                      setMetricPickerOpen(false);
+                    }
+                  }}
+                  className="h-6 border-0 bg-transparent px-1 py-0 text-xs font-mono shadow-none focus-visible:ring-0"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="text-muted-foreground hover:text-foreground p-0.5"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-72 overflow-y-auto p-1">
+                {filteredMetrics.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-muted-foreground">
+                    No metrics matching &ldquo;{searchTerm}&rdquo;
+                  </div>
+                ) : (
+                  filteredMetrics.map((m) => {
+                    const isSelected = m.metric_name === selectedMetric;
+                    return (
+                      <button
+                        key={m.metric_name}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMetric(m.metric_name);
+                          setMetricPickerOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-mono transition-colors ${
+                          isSelected
+                            ? 'bg-accent text-accent-foreground'
+                            : 'hover:bg-accent/60 text-foreground'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Check
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isSelected ? 'opacity-100 text-primary' : 'opacity-0'
+                            }`}
+                          />
+                          <span className="truncate">{m.metric_name}</span>
+                        </div>
+                        <span className="text-[10px] text-muted-foreground shrink-0">
+                          {m.metric_type}
+                          {m.metric_unit ? ` · ${m.metric_unit}` : ''}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="border-t border-border px-2.5 py-1.5 text-[10px] font-mono text-muted-foreground flex items-center justify-between">
+                <span>
+                  {filteredMetrics.length} of {metricList.length} metrics
+                </span>
+                <span>Enter to select</span>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <Select value={aggregation} onValueChange={(v) => setAggregation(v as AggregationFn)}>
+            <SelectTrigger className="w-[96px] h-7 font-mono">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="avg">avg</SelectItem>
+              <SelectItem value="sum">sum</SelectItem>
+              <SelectItem value="min">min</SelectItem>
+              <SelectItem value="max">max</SelectItem>
+              <SelectItem value="count">count</SelectItem>
+            </SelectContent>
+          </Select>
 
           {currentMeta && (
-            <div className="flex items-center gap-2 text-[11px] font-mono">
-              <span className="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                Type: {currentMeta.metric_type}
-              </span>
-              {currentMeta.metric_unit && (
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                  Unit: {currentMeta.metric_unit}
-                </span>
-              )}
+            <div className="flex items-center gap-1.5">
+              <Badge variant="outline">{currentMeta.metric_type}</Badge>
+              {currentMeta.metric_unit && <Badge variant="secondary">{currentMeta.metric_unit}</Badge>}
             </div>
           )}
         </div>
 
-        <button
-          onClick={loadSeries}
-          disabled={isLoading}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+        <Button variant="outline" size="sm" onClick={loadSeries} disabled={isLoading}>
+          <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           Run Query
-        </button>
+        </Button>
       </div>
 
-      {/* Stat Tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-[10px] uppercase font-semibold text-slate-400 flex items-center justify-between">
-            <span>Current Value</span>
-            <Activity className="w-3.5 h-3.5 text-indigo-400" />
-          </div>
-          <div className="text-xl font-bold font-mono text-white mt-1">
-            {formatStatValue(latest)}
-          </div>
-        </div>
-
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-[10px] uppercase font-semibold text-slate-400 flex items-center justify-between">
-            <span>{isSum ? 'Total Sum' : 'Average'}</span>
-            <TrendingUp className="w-3.5 h-3.5 text-cyan-400" />
-          </div>
-          <div className="text-xl font-bold font-mono text-cyan-300 mt-1">
-            {formatStatValue(isSum ? totalSum : avg)}
-          </div>
-        </div>
-
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-[10px] uppercase font-semibold text-slate-400 flex items-center justify-between">
-            <span>Maximum</span>
-            <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
-          </div>
-          <div className="text-xl font-bold font-mono text-amber-300 mt-1">
-            {formatStatValue(max)}
-          </div>
-        </div>
-
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-[10px] uppercase font-semibold text-slate-400 flex items-center justify-between">
-            <span>{isSum ? 'Average / Bucket' : 'Minimum'}</span>
-            <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-          </div>
-          <div className="text-xl font-bold font-mono text-emerald-300 mt-1">
-            {formatStatValue(isSum ? avg : min)}
-          </div>
-        </div>
-
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
-          <div className="text-[10px] uppercase font-semibold text-slate-400 flex items-center justify-between">
-            <span>Data Points</span>
-            <Hash className="w-3.5 h-3.5 text-purple-400" />
-          </div>
-          <div className="text-xl font-bold font-mono text-purple-300 mt-1">
-            {totalPoints.toLocaleString()}
-          </div>
-        </div>
+      {/* Stat Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <Card>
+          <CardContent className="p-3">
+            <div className="text-[11px] text-muted-foreground">Latest</div>
+            <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-foreground">
+              {formatStatValue(latest)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3">
+            <div className="text-[11px] text-muted-foreground">{isSum ? 'Total Sum' : 'Average'}</div>
+            <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-foreground">
+              {formatStatValue(isSum ? totalSum : avg)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3">
+            <div className="text-[11px] text-muted-foreground">Max</div>
+            <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-amber-400">
+              {formatStatValue(max)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3">
+            <div className="text-[11px] text-muted-foreground">{isSum ? 'Avg / Bucket' : 'Min'}</div>
+            <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-emerald-400">
+              {formatStatValue(isSum ? avg : min)}
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3">
+            <div className="text-[11px] text-muted-foreground">Data Points</div>
+            <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-foreground">
+              {totalPoints.toLocaleString()}
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
-      {/* Main Chart Card */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm">
-        <MetricTimeSeries
-          metricName={selectedMetric}
-          data={seriesData}
-        />
-      </div>
+      {/* Time Series Chart */}
+      <Card>
+        <CardContent className="p-4">
+          <MetricTimeSeries
+            metricName={selectedMetric}
+            metricUnit={currentMeta?.metric_unit}
+            metricsConfig={metricsConfig}
+            data={seriesData}
+          />
+        </CardContent>
+      </Card>
     </div>
   );
 };

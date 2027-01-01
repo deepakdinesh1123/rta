@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as Plot from '@observablehq/plot';
-import { dbClient } from '../../db/mosaic';
-import { MarkType, UserChartSpec } from '../../types/chartSpec';
-import { resolveStorageUrls } from '../../db/sources';
-import { toReadParquetSql } from '../../db/queries';
-import { DEFAULT_BACKEND_URL } from '../../config';
-import { Sliders, Code, Play, Copy, Check } from 'lucide-react';
+import { dbClient } from '@/db/mosaic';
+import { MarkType, UserChartSpec } from '@/types/chartSpec';
+import { DEFAULT_BACKEND_URL } from '@/config';
+import { Play, Copy, Check } from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 interface CustomBuilderProps {
   endpoint?: string;
@@ -45,21 +47,29 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ endpoint = DEFAULT
 
   const availableColumns = table === 'traces' ? TRACE_COLUMNS : METRIC_COLUMNS;
 
-  // Run SQL to fetch data for the custom chart
+  const handleTableChange = (nextTable: 'traces' | 'metrics') => {
+    setTable(nextTable);
+    if (nextTable === 'traces') {
+      setXChannel('duration_nano / 1000000.0');
+      setYChannel('count(*)');
+      setFillChannel('status_code');
+    } else {
+      setXChannel('value_double');
+      setYChannel('avg(value_double)');
+      setFillChannel('service_name');
+    }
+  };
+
   const runCustomQuery = async () => {
     setError(null);
     try {
-      const urls = await resolveStorageUrls(table, endpoint);
-      if (urls.length === 0) {
-        setPreviewData([]);
-        return;
-      }
-      const sourceSql = toReadParquetSql(urls, table);
+      const sourceSql = `rta_lake.${table}`;
+      const tsColumn = table === 'traces' ? 'start_time_unix_nano' : 'time_unix_nano';
 
       let sql = '';
       if (markType === 'rectY') {
         sql = `
-          SELECT 
+          SELECT
             round(${xChannel}, 1) AS x,
             ${fillChannel} AS fill,
             count(*) AS y
@@ -69,8 +79,8 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ endpoint = DEFAULT
         `;
       } else if (markType === 'line' || markType === 'area') {
         sql = `
-          SELECT 
-            to_timestamp(time_unix_nano / 1000000000.0) AS x,
+          SELECT
+            to_timestamp(${tsColumn} / 1000000000.0) AS x,
             ${yChannel} AS y,
             ${fillChannel} AS fill
           FROM ${sourceSql}
@@ -78,7 +88,7 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ endpoint = DEFAULT
         `;
       } else {
         sql = `
-          SELECT 
+          SELECT
             ${xChannel} AS x,
             ${yChannel} AS y,
             ${fillChannel} AS fill
@@ -95,10 +105,12 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ endpoint = DEFAULT
   };
 
   useEffect(() => {
-    runCustomQuery();
+    const timer = setTimeout(() => {
+      runCustomQuery();
+    }, 350);
+    return () => clearTimeout(timer);
   }, [table, markType, xChannel, yChannel, fillChannel, endpoint]);
 
-  // Render the Observable Plot whenever preview data updates
   useEffect(() => {
     if (!chartRef.current || previewData.length === 0) return;
     chartRef.current.innerHTML = '';
@@ -106,51 +118,23 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ endpoint = DEFAULT
     try {
       const marks: any[] = [];
       if (markType === 'rectY') {
-        marks.push(
-          Plot.rectY(previewData, {
-            x: 'x',
-            y: 'y',
-            fill: 'fill',
-            tip: true,
-          })
-        );
+        marks.push(Plot.rectY(previewData, { x: 'x', y: 'y', fill: 'fill', tip: true }));
       } else if (markType === 'line') {
-        marks.push(
-          Plot.lineY(previewData, {
-            x: 'x',
-            y: 'y',
-            stroke: 'fill',
-            tip: true,
-          })
-        );
+        marks.push(Plot.lineY(previewData, { x: 'x', y: 'y', stroke: 'fill', tip: true }));
       } else if (markType === 'area') {
-        marks.push(
-          Plot.areaY(previewData, {
-            x: 'x',
-            y: 'y',
-            fill: 'fill',
-            fillOpacity: 0.3,
-            tip: true,
-          })
-        );
+        marks.push(Plot.areaY(previewData, { x: 'x', y: 'y', fill: 'fill', fillOpacity: 0.25, tip: true }));
       } else {
-        marks.push(
-          Plot.dot(previewData, {
-            x: 'x',
-            y: 'y',
-            fill: 'fill',
-            tip: true,
-          })
-        );
+        marks.push(Plot.dot(previewData, { x: 'x', y: 'y', fill: 'fill', tip: true }));
       }
 
-      marks.push(Plot.ruleY([0], { stroke: '#334155' }));
+      marks.push(Plot.ruleY([0], { stroke: '#22252d' }));
 
       const plot = Plot.plot({
         height: 260,
         style: {
           background: 'transparent',
-          color: '#94a3b8',
+          color: '#8b92a1',
+          fontSize: '11px',
         },
         x: { grid: true, label: xChannel },
         y: { grid: true, label: yChannel },
@@ -169,150 +153,125 @@ export const CustomBuilder: React.FC<CustomBuilderProps> = ({ endpoint = DEFAULT
     title,
     table,
     markType,
-    channels: {
-      x: xChannel,
-      y: yChannel,
-      fill: fillChannel,
-    },
+    channels: { x: xChannel, y: yChannel, fill: fillChannel },
   };
 
   const copySpec = () => {
     navigator.clipboard.writeText(JSON.stringify(currentSpec, null, 2));
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Configuration Controls (Left) */}
-      <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
-        <div className="flex items-center gap-2 text-white font-semibold text-sm border-b border-slate-800 pb-3">
-          <Sliders className="w-4 h-4 text-indigo-400" />
-          Declarative Chart Configuration
-        </div>
+    <div className="space-y-4">
+      <h1 className="text-base font-semibold tracking-tight text-foreground">Chart Builder</h1>
 
-        <div className="space-y-3 text-xs">
-          <div>
-            <label className="text-slate-400 block mb-1">Chart Title</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-200"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-slate-400 block mb-1">Table</label>
-              <select
-                value={table}
-                onChange={(e) => setTable(e.target.value as any)}
-                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-200"
-              >
-                <option value="traces">traces</option>
-                <option value="metrics">metrics</option>
-              </select>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <CardTitle>Configuration</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <label className="text-[11px] text-muted-foreground">Chart Title</label>
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} />
             </div>
 
-            <div>
-              <label className="text-slate-400 block mb-1">Mark Type</label>
-              <select
-                value={markType}
-                onChange={(e) => setMarkType(e.target.value as any)}
-                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-200 font-mono"
-              >
-                <option value="rectY">rectY (Histogram)</option>
-                <option value="line">line (Time Series)</option>
-                <option value="area">area (Area Stack)</option>
-                <option value="dot">dot (Scatter Plot)</option>
-              </select>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted-foreground">Table</label>
+                <Select value={table} onValueChange={(v) => handleTableChange(v as 'traces' | 'metrics')}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="traces">rta_lake.traces</SelectItem>
+                    <SelectItem value="metrics">rta_lake.metrics</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted-foreground">Mark</label>
+                <Select value={markType} onValueChange={(v) => setMarkType(v as MarkType)}>
+                  <SelectTrigger className="font-mono">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="rectY">rectY (Bar)</SelectItem>
+                    <SelectItem value="line">line (Series)</SelectItem>
+                    <SelectItem value="area">area (Area)</SelectItem>
+                    <SelectItem value="dot">dot (Scatter)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-          </div>
 
-          <div>
-            <label className="text-slate-400 block mb-1">X-Axis Channel</label>
-            <input
-              type="text"
-              value={xChannel}
-              onChange={(e) => setXChannel(e.target.value)}
-              list="x-columns"
-              className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-200 font-mono"
-            />
-            <datalist id="x-columns">
-              {availableColumns.map((col) => (
-                <option key={col} value={col} />
-              ))}
-            </datalist>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-slate-400 block mb-1">Y-Axis Channel</label>
-              <input
-                type="text"
-                value={yChannel}
-                onChange={(e) => setYChannel(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-200 font-mono"
+            <div className="space-y-1">
+              <label className="text-[11px] text-muted-foreground">X Channel</label>
+              <Input
+                value={xChannel}
+                onChange={(e) => setXChannel(e.target.value)}
+                list="x-columns"
+                className="font-mono"
               />
+              <datalist id="x-columns">
+                {availableColumns.map((col) => (
+                  <option key={col} value={col} />
+                ))}
+              </datalist>
             </div>
 
-            <div>
-              <label className="text-slate-400 block mb-1">Fill / Color Channel</label>
-              <input
-                type="text"
-                value={fillChannel}
-                onChange={(e) => setFillChannel(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-200 font-mono"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted-foreground">Y Channel</label>
+                <Input value={yChannel} onChange={(e) => setYChannel(e.target.value)} className="font-mono" />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted-foreground">Color / Group</label>
+                <Input value={fillChannel} onChange={(e) => setFillChannel(e.target.value)} className="font-mono" />
+              </div>
             </div>
-          </div>
 
-          <button
-            onClick={runCustomQuery}
-            className="w-full mt-2 flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2 rounded-lg transition"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            Update Preview
-          </button>
-        </div>
-      </div>
+            <Button className="w-full" onClick={runCustomQuery}>
+              <Play className="h-3.5 w-3.5 fill-current" />
+              Update Preview
+            </Button>
+          </CardContent>
+        </Card>
 
-      {/* Chart Preview & JSON Spec (Right) */}
-      <div className="lg:col-span-7 space-y-4">
-        {/* Rendered Chart */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 className="text-sm font-semibold text-white mb-2">{title}</h3>
-          {error ? (
-            <div className="bg-rose-500/10 text-rose-400 border border-rose-500/20 p-3 rounded text-xs font-mono">
-              {error}
-            </div>
-          ) : (
-            <div ref={chartRef} className="w-full overflow-hidden" />
-          )}
-        </div>
+        <div className="lg:col-span-7 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>{title}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {error ? (
+                <div className="rounded-sm border border-red-500/30 bg-red-500/10 p-3 text-xs font-mono text-red-300">
+                  {error}
+                </div>
+              ) : (
+                <div ref={chartRef} className="w-full overflow-hidden min-h-[260px]" />
+              )}
+            </CardContent>
+          </Card>
 
-        {/* Declarative Spec Viewer */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <Code className="w-3.5 h-3.5 text-indigo-400" />
-              Declarative JSON Specification
-            </span>
-            <button
-              onClick={copySpec}
-              className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs transition"
-            >
-              {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              {copied ? 'Copied' : 'Copy Spec'}
-            </button>
-          </div>
-          <pre className="bg-slate-950 p-3 rounded-lg border border-slate-800 text-[11px] font-mono text-indigo-300 overflow-x-auto max-h-48">
-            {JSON.stringify(currentSpec, null, 2)}
-          </pre>
+          <Card>
+            <CardHeader className="py-2">
+              <CardTitle>Chart Spec (JSON)</CardTitle>
+              <Button variant="ghost" size="xs" onClick={copySpec}>
+                {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <pre className="rounded-sm border border-border bg-background p-3 text-[11px] font-mono text-muted-foreground overflow-x-auto max-h-48">
+                {JSON.stringify(currentSpec, null, 2)}
+              </pre>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>
   );
 };
-

@@ -9,7 +9,7 @@ The design objectives are:
 1. **Analytical Performance**: Columnar storage optimized for DuckDB scans, filtering by service, trace ID, timestamps, and attributes.
 2. **Schema Versioning**: Explicit schema version in data columns and Parquet file metadata to support non-breaking evolution.
 3. **Lossless Preservation**: Keep core span identifiers, timestamps, status, and attribute key-values without truncating or silently dropping data.
-4. **DuckDB & DuckDB-Wasm Compatibility**: Primitive types and JSON structures that parse efficiently in DuckDB without complex nested extensions.
+4. **Native DuckDB & DuckLake Compatibility**: Primitive types and JSON structures that parse efficiently in DuckDB without complex nested extensions.
 
 ---
 
@@ -114,9 +114,9 @@ The writer injects custom key-value pairs into the Parquet file footer:
 ## Compression Codecs
 
 1. **Snappy** (Default):
-   - Fast, low CPU overhead, universal support in DuckDB CLI and DuckDB-Wasm.
+   - Fast, low CPU overhead, universal support in DuckDB CLI and the native executor.
 2. **ZSTD**:
    - Higher compression ratio (~30-40% smaller than Snappy for text/JSON attributes).
-   - Supported natively in DuckDB CLI and modern DuckDB-Wasm builds.
+   - Supported natively in DuckDB CLI and the native executor.
    - Recommended for high-volume deployments.
 

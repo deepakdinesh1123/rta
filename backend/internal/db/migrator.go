@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database"
@@ -15,6 +16,40 @@ import (
 
 //go:embed migrations/*
 var migrationsFS embed.FS
+
+// RunDuckLakeMigrations executes all *.up.sql DDL migrations in migrations/ducklake in lexicographical order.
+func RunDuckLakeMigrations(sqlDB *sql.DB) error {
+	const dir = "migrations/ducklake"
+	entries, err := migrationsFS.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("failed to list ducklake migration files: %w", err)
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".up.sql") {
+			continue
+		}
+
+		filePath := dir + "/" + entry.Name()
+		content, err := migrationsFS.ReadFile(filePath)
+		if err != nil {
+			return fmt.Errorf("failed to read ducklake migration %s: %w", entry.Name(), err)
+		}
+
+		for stmt := range strings.SplitSeq(string(content), ";") {
+			stmt = strings.TrimSpace(stmt)
+			if stmt == "" {
+				continue
+			}
+			if _, err := sqlDB.Exec(stmt); err != nil {
+				if !strings.Contains(err.Error(), "already partitioned") {
+					return fmt.Errorf("ducklake migration %s failed on %q: %w", entry.Name(), stmt, err)
+				}
+			}
+		}
+	}
+	return nil
+}
 
 // RunMigrations applies database migrations based on the driver.
 func RunMigrations(sqlDB *sql.DB, driverName string) error {
@@ -55,4 +90,3 @@ func RunMigrations(sqlDB *sql.DB, driverName string) error {
 
 	return nil
 }
-

@@ -1,17 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { dbClient } from './db/mosaic';
-import { TimeRangeFilter } from './db/queries';
-import { fetchBackendServices, fetchBackendConfig, PresetItem } from './db/sources';
-import { DEFAULT_BACKEND_URL, DEFAULT_BUCKET } from './config';
-import { Sidebar, NavTab } from './components/common/Sidebar';
-import { TopBar, RefreshInterval } from './components/common/TopBar';
-import { ServicesOverview } from './components/services/ServicesOverview';
-import { TracesExplorer } from './components/traces/TracesExplorer';
-import { MetricsExplorer } from './components/metrics/MetricsExplorer';
-import { LogsExplorer } from './components/logs/LogsExplorer';
-import { DashboardOverview } from './components/dashboards/DashboardOverview';
-import { CustomBuilder } from './components/builder/CustomBuilder';
-import { SQLEditor } from './components/sql/SQLEditor';
+import { TimeRangeFilter } from '@/db/queryClient';
+import { fetchBackendServices, fetchBackendConfig, PresetItem, MetricsDisplayConfig } from '@/db/sources';
+import { DEFAULT_BACKEND_URL } from '@/config';
+import { Sidebar, NavTab } from '@/components/common/Sidebar';
+import { TopBar, RefreshInterval } from '@/components/common/TopBar';
+import { ServicesOverview } from '@/components/services/ServicesOverview';
+import { TracesExplorer } from '@/components/traces/TracesExplorer';
+import { MetricsExplorer } from '@/components/metrics/MetricsExplorer';
+import { LogsExplorer } from '@/components/logs/LogsExplorer';
+import { DashboardOverview } from '@/components/dashboards/DashboardOverview';
+import { CustomBuilder } from '@/components/builder/CustomBuilder';
+import { SQLEditor } from '@/components/sql/SQLEditor';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { AlertTriangle } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -19,39 +19,39 @@ export const App: React.FC = () => {
   const [services, setServices] = useState<string[]>([]);
   const [selectedService, setSelectedService] = useState<string>('ALL');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [environment, setEnvironment] = useState<string | undefined>(undefined);
   const [presets, setPresets] = useState<PresetItem[]>([]);
+  const [metricsConfig, setMetricsConfig] = useState<MetricsDisplayConfig | undefined>(undefined);
   const [timeFilter, setTimeFilter] = useState<TimeRangeFilter>({
-    preset: 'all',
-    bucketInterval: "INTERVAL '5 minute'",
-    durationSeconds: 30 * 24 * 3600,
+    preset: '1h',
+    bucketInterval: "INTERVAL '1 minute'",
+    durationSeconds: 3600,
   });
   const [refreshInterval, setRefreshInterval] = useState<RefreshInterval>('off');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
+  const [targetLogTraceId, setTargetLogTraceId] = useState<string | null>(null);
   const [targetTraceId, setTargetTraceId] = useState<string | null>(null);
 
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [initError, setInitError] = useState<string | null>(null);
 
   const [endpoint] = useState<string>(DEFAULT_BACKEND_URL);
-  const [bucket] = useState<string>(DEFAULT_BUCKET);
-  const refreshTimerRef = useRef<any>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Initialize query engine and load services
   const initEngine = async (ep = endpoint) => {
     setIsConnected(false);
     setInitError(null);
     try {
-      await dbClient.init(ep, bucket, false);
-      setIsConnected(true);
-
-      // Load available services & config directly from backend APIs
       const [svcList, backendConfig] = await Promise.all([
         fetchBackendServices(ep),
         fetchBackendConfig(ep),
       ]);
+      setIsConnected(true);
       setServices(svcList);
+      setEnvironment(backendConfig.environment);
       setPresets(backendConfig.presets);
+      setMetricsConfig(backendConfig.metrics_config);
       if (backendConfig.default_preset) {
         const def = backendConfig.presets.find((p) => p.id === backendConfig.default_preset);
         if (def) {
@@ -72,11 +72,10 @@ export const App: React.FC = () => {
     initEngine();
   }, []);
 
-  // Manual & Auto Refresh logic
   const triggerRefresh = () => {
     setIsRefreshing(true);
     setRefreshTrigger((prev) => prev + 1);
-    setTimeout(() => setIsRefreshing(false), 600);
+    setTimeout(() => setIsRefreshing(false), 500);
   };
 
   useEffect(() => {
@@ -100,6 +99,7 @@ export const App: React.FC = () => {
 
   const navigateToTraces = (service: string) => {
     setSelectedService(service);
+    setTargetTraceId(null);
     setActiveTab('traces');
   };
 
@@ -110,137 +110,137 @@ export const App: React.FC = () => {
 
   const navigateToLogs = (traceId?: string) => {
     if (traceId) {
-      setTargetTraceId(traceId);
+      setTargetLogTraceId(traceId);
     }
     setActiveTab('logs');
   };
 
   const navigateToTrace = (traceId: string) => {
+    setTargetTraceId(traceId);
     setActiveTab('traces');
   };
 
   return (
-    <div className="min-h-screen flex bg-[#090d16] text-slate-100 font-sans antialiased overflow-hidden">
-      {/* Collapsible Observability Sidebar */}
-      <Sidebar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
-        isConnected={isConnected}
-      />
-
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
-        {/* Global Control Bar */}
-        <TopBar
-          services={services}
-          selectedService={selectedService}
-          onServiceChange={setSelectedService}
-          timeFilter={timeFilter}
-          onTimeFilterChange={setTimeFilter}
-          presets={presets}
-          refreshInterval={refreshInterval}
-          onRefreshIntervalChange={setRefreshInterval}
-          onRefresh={triggerRefresh}
-          isRefreshing={isRefreshing}
+    <TooltipProvider delayDuration={150}>
+      <div className="min-h-screen flex bg-background text-foreground font-sans antialiased overflow-hidden">
+        <Sidebar
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+          isConnected={isConnected}
         />
 
-        {/* Viewport Canvas */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-950/40">
-          <div className="max-w-[1600px] w-full mx-auto">
-            {initError && (
-              <div className="mb-4 bg-amber-500/10 border border-amber-500/20 text-amber-300 p-4 rounded-xl flex items-start gap-3 text-xs font-mono">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold text-amber-200">Telemetry Engine Notice:</div>
-                  <div>{initError}</div>
-                  <div className="text-slate-400 mt-1 font-sans">
-                    Ensure backend and telemetry pipeline services are running.
+        <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+          <TopBar
+            environment={environment}
+            services={services}
+            selectedService={selectedService}
+            onServiceChange={setSelectedService}
+            timeFilter={timeFilter}
+            onTimeFilterChange={setTimeFilter}
+            presets={presets}
+            refreshInterval={refreshInterval}
+            onRefreshIntervalChange={setRefreshInterval}
+            onRefresh={triggerRefresh}
+            isRefreshing={isRefreshing}
+          />
+
+          <main className="flex-1 overflow-y-auto p-4 md:p-5">
+            <div className="max-w-[1640px] w-full mx-auto">
+              {initError && (
+                <div className="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="font-semibold text-amber-300">Backend unreachable: </span>
+                    <span className="font-mono text-amber-200/90">{initError}</span>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {activeTab === 'services' && (
-              <ServicesOverview
-                endpoint={endpoint}
-                timeFilter={timeFilter}
-                onNavigateToTraces={navigateToTraces}
-                onNavigateToMetrics={navigateToMetrics}
-                refreshTrigger={refreshTrigger}
+              {activeTab === 'services' && (
+                <ServicesOverview
+                  endpoint={endpoint}
+                  timeFilter={timeFilter}
+                  onNavigateToTraces={navigateToTraces}
+                  onNavigateToMetrics={navigateToMetrics}
+                  refreshTrigger={refreshTrigger}
+                />
+              )}
+
+              {activeTab === 'dashboards' && (
+                <DashboardOverview
+                  endpoint={endpoint}
+                  selectedService={selectedService}
+                  timeFilter={timeFilter}
+                  refreshTrigger={refreshTrigger}
+                />
+              )}
+
+              {activeTab === 'traces' && (
+                <TracesExplorer
+                  endpoint={endpoint}
+                  selectedService={selectedService}
+                  timeFilter={timeFilter}
+                  refreshTrigger={refreshTrigger}
+                  initialTraceId={targetTraceId}
+                  onNavigateToLogs={navigateToLogs}
+                />
+              )}
+
+              {activeTab === 'metrics' && (
+                <MetricsExplorer
+                  endpoint={endpoint}
+                  services={services}
+                  selectedService={selectedService}
+                  onServiceChange={setSelectedService}
+                  timeFilter={timeFilter}
+                  refreshTrigger={refreshTrigger}
+                  metricsConfig={metricsConfig}
+                />
+              )}
+
+              {activeTab === 'logs' && (
+                <LogsExplorer
+                  endpoint={endpoint}
+                  services={services}
+                  selectedService={selectedService}
+                  onServiceChange={setSelectedService}
+                  timeFilter={timeFilter}
+                  refreshTrigger={refreshTrigger}
+                  initialTraceId={targetLogTraceId}
+                  onNavigateToTrace={navigateToTrace}
+                />
+              )}
+
+              {activeTab === 'sql' && (
+                <SQLEditor endpoint={endpoint} timeFilter={timeFilter} />
+              )}
+
+              {activeTab === 'builder' && (
+                <CustomBuilder endpoint={endpoint} />
+              )}
+            </div>
+          </main>
+
+          <footer className="h-6 shrink-0 border-t border-border bg-sidebar px-4 flex items-center justify-between text-[11px] text-muted-foreground font-mono select-none">
+            <div className="flex items-center gap-2">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
               />
-            )}
-
-            {activeTab === 'dashboards' && (
-              <DashboardOverview
-                endpoint={endpoint}
-                selectedService={selectedService}
-                timeFilter={timeFilter}
-                refreshTrigger={refreshTrigger}
-              />
-            )}
-
-            {activeTab === 'traces' && (
-              <TracesExplorer
-                endpoint={endpoint}
-                selectedService={selectedService}
-                timeFilter={timeFilter}
-                refreshTrigger={refreshTrigger}
-                onNavigateToLogs={navigateToLogs}
-              />
-            )}
-
-            {activeTab === 'metrics' && (
-              <MetricsExplorer
-                endpoint={endpoint}
-                services={services}
-                selectedService={selectedService}
-                onServiceChange={setSelectedService}
-                timeFilter={timeFilter}
-                refreshTrigger={refreshTrigger}
-              />
-            )}
-
-            {activeTab === 'logs' && (
-              <LogsExplorer
-                endpoint={endpoint}
-                services={services}
-                selectedService={selectedService}
-                onServiceChange={setSelectedService}
-                timeFilter={timeFilter}
-                refreshTrigger={refreshTrigger}
-                initialTraceId={targetTraceId}
-                onNavigateToTrace={navigateToTrace}
-              />
-            )}
-
-            {activeTab === 'sql' && (
-              <SQLEditor endpoint={endpoint} timeFilter={timeFilter} />
-            )}
-
-            {activeTab === 'builder' && (
-              <CustomBuilder endpoint={endpoint} />
-            )}
-          </div>
-        </main>
-
-        {/* Status Strip Footer */}
-        <footer className="h-7 border-t border-slate-800/80 bg-slate-950 px-4 flex items-center justify-between text-[11px] text-slate-500 font-mono select-none">
-          <div className="flex items-center gap-2">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Telemetry Pipeline Active
-            </span>
-          </div>
-          <div className="hidden sm:flex items-center gap-3">
-            <span>OTel Traces, Metrics & Logs Pipeline</span>
-            <span>•</span>
-            <span className="text-slate-400">RTA Observability Suite</span>
-          </div>
-        </footer>
+              <span>{isConnected ? 'Connected' : 'Disconnected'}</span>
+            </div>
+            <div className="hidden sm:flex items-center gap-2 text-[10px]">
+              <span>RTA</span>
+              <span>·</span>
+              <span>DuckLake Server Query Engine</span>
+            </div>
+          </footer>
+        </div>
       </div>
-    </div>
+    </TooltipProvider>
   );
 };
 

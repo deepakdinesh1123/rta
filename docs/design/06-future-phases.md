@@ -2,7 +2,7 @@
 
 ## Overview
 
-Following the successful implementation of the MVP local pipeline and S3 storage engine, subsequent phases expand the platform towards interactive web analytics via DuckDB-Wasm, durable WAL spooling, automated background compaction, logs ingestion, and large-scale lakehouse metadata management via DuckLake.
+Following the successful implementation of the MVP local pipeline and S3 storage engine, subsequent phases expand the platform towards a bounded server query service (`POST /api/v1/query`), durable WAL spooling, automated background compaction, logs ingestion, and large-scale lakehouse metadata management via DuckLake.
 
 ---
 
@@ -58,6 +58,9 @@ s3://<bucket>/metrics/year=YYYY/month=MM/day=DD/hour=HH/{file_id}.parquet
 
 ## Phase 3: Web Dashboard & DuckDB-Wasm Browser Queries — COMPLETED
 
+> [!NOTE]
+> **Historical.** Browser-side query execution (DuckDB-Wasm) is superseded by Phase 6: all queries now run on the server and the dashboard receives Arrow result tables. The description below documents what was built. See [11. Server Query Service](11-server-query-service.md).
+
 DuckDB-Wasm runs directly in the end-user's browser, executing high-speed vector queries against Parquet files hosted on object storage without requiring an intermediate database cluster.
 
 ```mermaid
@@ -108,6 +111,9 @@ flowchart LR
 
 ## Phase 5: Minimal Go Backend Service & Authenticated Storage Proxy
 
+> [!NOTE]
+> **Partly superseded by Phase 6.** The storage proxy and footer cache existed to serve browser DuckDB-Wasm. With server-only queries they are removed in Phase 6 step 6d. The ingestion engine, manifest provider and OpenAPI contract remain.
+
 In enterprise cloud deployments, S3 buckets storing telemetry are strictly private. Direct public access and pre-signed URLs are **explicitly disallowed due to security risks** (query-string signature leakage in proxy/browser logs, lack of instant session revocation, and required public S3 CORS). **Phase 5** introduces an ultra-minimal Go backend built on `go-chi/chi/v5` that serves as:
 1. **Authenticated Streaming Storage Proxy**: Directly proxies HTTP Range requests (`Range: bytes=X-Y`) from private S3 to browser DuckDB-Wasm, authenticating every chunk via standard Bearer tokens or `HttpOnly` session cookies.
 2. **In-Memory Parquet Footer Cache**: Caches immutable file metadata in Go memory, eliminating S3 round trips and accelerating repeated user queries (< 0.5ms footer latency).
@@ -119,29 +125,56 @@ See detailed architecture in [10. Backend Service & Authenticated Storage Proxy]
 
 ---
 
-## Phase 6: Durable Spool & WAL Protocol
+## Phase 6: Server Query Service — PLANNED
 
-Before data is written to Parquet, an exporter-owned append-only write-ahead log (WAL) provides crash-resilient durability.
+All queries execute on the backend. A bounded native DuckDB executor reads DuckLake tables over private S3 and returns Apache Arrow result tables to a thin dashboard client. There is no browser-side execution, no browser/server routing, and no client-side access to Parquet or S3.
+
+See [11. Server Query Service](11-server-query-service.md) for the full specification.
+
+### Key Capabilities:
+1. **Single query endpoint**: `POST /api/v1/query` takes a typed `kind` plus `params` (never SQL text) and returns an Arrow IPC stream. The backend owns all SQL templates.
+2. **Bounded executor**: a separate read-only DuckDB instance (isolated from ingest commits), a fixed worker pool and queue (HTTP 429 when full), per-query timeout, memory limit, result-size cap and per-user fairness.
+3. **Result cache**: keyed by `(kind, params, tenant, policy version, catalog snapshot)`, with singleflight de-duplication.
+4. **Admission control**: catalog-derived scan estimates with per-class memory multipliers reject oversized queries (HTTP 413) instead of risking the node.
+5. **Server-side enforcement**: tenancy, row and column policy, and exact audit logging apply where queries run (completed with Phase 10).
+6. **Cleanup**: removes DuckDB-Wasm, the unused Mosaic packages, the storage proxy (`/api/v1/storage/*`) and the footer cache.
+
+---
+
+## Phase 7: Durable Spool, WAL Protocol & Batched DuckLake Commit
+
+Before data is written to Parquet, an exporter-owned append-only write-ahead log (WAL) provides crash-resilient durability. The same phase **removes the inline, per-request DuckLake commit** that would otherwise cap ingest throughput: commits become a bounded, batched, per-signal background stage.
 
 ```mermaid
 flowchart TD
-    Ingest["ConsumeTraces / Metrics / Logs"] --> WAL[".spool.tmp write"]
+    Ingest["OTLP request"] --> WAL[".spool.tmp write"]
     WAL --> Sync["file.Sync() (fsync boundary)"]
-    Sync --> Ack["Return nil (Ack upstream)"]
-    Sync --> RotateCheck{"Rotation Trigger?\n(32MB / 15s / 50k items)"}
+    Sync --> Ack["200 OK (ack upstream)"]
+    Sync --> RotateCheck{"Rotation Trigger?\n(64MB / 30s / 50k items)"}
     RotateCheck -->|Yes| Rotate["Atomic Rename to .spool"]
-    Rotate --> Worker["Background Rotation Worker"]
-    Worker --> Parquet["Convert to Parquet & Upload S3"]
-    Worker --> Cleanup["Retire Spool Segment"]
+    Rotate --> Builder["Parquet Builder\n(1 file per service)"]
+    Builder --> Upload["Upload to S3\n(deterministic key)"]
+    Upload --> Committer["Committer per signal\n(group commit, register files)"]
+    Committer --> Cleanup["Retire Spool Segment"]
 ```
 
 ### Invariants:
 1. Telemetry is acknowledged upstream *only* after `file.Sync()` on the spool segment.
-2. Abrupt crashes (`kill -9`, power loss) trigger a startup reconciliation worker in `Start()` that scans for un-rotated or un-uploaded spool segments and converts them without telemetry loss.
+2. Abrupt crashes (`kill -9`, power loss) trigger a startup reconciliation worker in `Start()` that scans for un-rotated, un-uploaded or unregistered spool segments and processes them without telemetry loss.
+3. A spool segment is retired only after its files are registered in DuckLake. A failed commit is retried, never dropped.
+4. Registration is idempotent (deterministic object keys, catalog check before register), and a reconciliation job closes orphaned-file gaps.
+5. Ingestion returns 429/503 when pending spool bytes or commit lag exceed configured limits.
+
+### Throughput Changes vs. Inline Commit:
+- Commit rate becomes snapshot rate (one transaction per interval per signal), not request rate.
+- Files are registered in DuckLake, not rewritten with `INSERT ... SELECT`, so each batch is written once and keeps its bloom filter and `body_tokens`.
+- One committer per signal replaces the single global mutex.
+
+See [03. Durability & WAL Protocol](03-durability-and-wal-protocol.md#design-change-phase-7-decoupled-batched-ducklake-commit-pipeline) for the full pipeline, failure modes and verification plan.
 
 ---
 
-## Phase 7: Restart-Safe Compaction & Benchmarks
+## Phase 8: Restart-Safe Compaction & Benchmarks
 
 Small, frequent flushes (e.g. 15-second intervals) generate small Parquet files that degrade analytical scan speeds over days or months. The compactor merges multiple small files into optimal analytical files (e.g. 128MB to 256MB) across traces, metrics, and logs.
 
@@ -158,39 +191,49 @@ flowchart TD
 ### Compactor Invariants:
 1. **Purely Out-of-Band**: Compaction runs asynchronously and does not block real-time trace ingestion.
 2. **Safe Restartability**: If the compactor crashes midway, uncommitted merged temporary files are cleaned up, leaving source files completely unaffected.
-3. **Atomic Manifest Swaps**: Downstream DuckDB-Wasm queries switch from individual small files to the compacted file in a single atomic manifest version update.
+3. **Atomic Manifest / Catalog Swaps**: Downstream queries switch from individual small files to the compacted file in a single atomic snapshot update.
 
 ---
 
-## Phase 8: DuckLake Catalog, Enterprise Auth (SSO / OAuth2) & AI Agent Access Control
+## Phase 9: DuckLake Lakehouse Catalog & Partition Pruning — COMPLETED
 
-The final milestone elevates RTA into an enterprise-grade observability lakehouse with centralized relational catalog management, enterprise identity federation, and first-class programmatic access for autonomous AI agents:
+RTA incorporates DuckDB's in-process lakehouse engine (**DuckLake**) with embedded Go bindings (`go-duckdb/v2`), providing ACID metadata catalog tracking, instant partition pruning, and Hive-partitioned S3 storage without external lakehouse overhead:
 
 ```mermaid
 flowchart TD
-    subgraph Ingress["Clients & Identities"]
-        Browser["Human Engineers\n(Web Dashboard via SSO / OAuth2)"]
-        Agent["Autonomous AI Agents\n(API Keys / Machine-to-Machine)"]
-        Telemetry["Application Telemetry\n(OTLP Streaming Pipeline)"]
+    subgraph Ingestion ["Ingestion & Commit"]
+        Batch["Staged Parquet Batch\n(/tmp/rta/output/...)"] --> DLCommit["DuckLake CommitParquet()\n(INSERT INTO rta_lake.<signal> SELECT * FROM read_parquet)"]
+        DLCommit --> S3Lake["S3 Telemetry Bucket\n(s3://rta-telemetry/main/<signal>/service_name=.../*.parquet)"]
+        DLCommit --> Metastore["Catalog Metastore\n(SQLite / PostgreSQL / DuckDB)"]
     end
 
-    subgraph Security["RTA Backend & Auth Gateway"]
-        AuthGW["Chi Security Middleware\n(SSO OIDC / Agent Key Verification)"]
-        StorageProxy["Authenticated Storage Proxy\n(Byte-Range Streaming + Footer Cache)"]
+    subgraph QueryManifest ["Manifest Resolution (<1ms)"]
+        Req["POST /api/v1/query/manifest\n{signal: traces, services: [payment-gateway]}"] --> Prune["DuckLake PruneFiles()\n(SELECT path, size FROM __ducklake_metadata_rta_lake)"]
+        Metastore --> Prune
+        Prune --> ProxyURLs["Proxy URLs\n(/api/v1/storage/main/<signal>/...)"]
     end
-
-    subgraph StorageLake["DuckLake Storage & Catalog"]
-        DuckLakeCatalog["DuckLake Relational Catalog\n(PostgreSQL / DuckDB Metadata & Stats)"]
-        S3Storage["Private S3 Storage\n(Zero Public Ingress / Immutable Parquet)"]
-    end
-
-    Browser --> AuthGW
-    Agent --> AuthGW
-    Telemetry --> AuthGW
-    AuthGW --> StorageProxy
-    StorageProxy --> DuckLakeCatalog
-    StorageProxy --> S3Storage
 ```
+
+### Core Architecture & Capabilities:
+1. **In-Process CGO Lakehouse Driver**:
+   - `github.com/marcboeker/go-duckdb/v2` embeds DuckDB directly into the RTA Go backend service.
+   - Automatically loads `httpfs`, `ducklake`, and optionally `postgres` extensions at runtime.
+2. **ACID Lakehouse Commits to S3**:
+   - Staged Parquet files written by the atomic writer are inserted into the DuckLake table via:
+     `INSERT INTO rta_lake.<signal> SELECT * FROM read_parquet('<path>');`
+   - Parquet data files are automatically partitioned by `service_name` into clean Hive directories in S3:
+     `main/<signal>/service_name=<service_name>/ducklake-<uuid>.parquet`
+3. **Sub-10ms Partition Pruning**:
+   - `PruneFiles()` queries DuckLake's metadata table (`__ducklake_metadata_<alias>.ducklake_data_file`) with partition filters directly.
+   - S3 directory scanning and object listing are completely bypassed.
+4. **Unified Server Query & Partition Pruning**:
+   - Server queries (`POST /api/v1/query`) leverage the DuckLake catalog for zero-listing instant partition pruning, while operators run DuckDB CLI verification directly against S3 with server credentials.
+
+---
+
+## Phase 10: Enterprise Auth & Agent Federation
+
+As organizations scale to hundreds of microservices and multi-tenant telemetry environments, managing access control and identity becomes critical. **Phase 10** introduces **Enterprise SSO (OIDC/SAML)** and first-class programmatic access for **Autonomous AI Agents**:
 
 ### Core Architecture & Capabilities:
 
@@ -204,26 +247,11 @@ flowchart TD
    - Issues scoped, revocable **Agent API Keys** (`X-API-Key: rta_agent_<hex>`).
    - Rate limiting, quota management, and tenant isolation strictly enforce boundaries across agent workloads.
 
-3. **Sub-10ms Partition Pruning with DuckLake Catalog**:
-   - Instead of scanning S3 directory trees with `read_parquet('s3://**/*.parquet')`, the query engine checks the DuckLake catalog in 1 millisecond.
-   - Column-level min/max statistics identify exact files covering the queried time window, bypassing S3 directory listing entirely.
-
-4. **ACID Transactions for Background Compaction**:
-   - Small files merged by the Phase 7 compactor are swapped into the catalog via atomic `BEGIN / COMMIT` transactions.
-   - Active dashboard queries never observe intermediate or duplicate state.
-
-5. **Hybrid Query Routing (Server DuckDB + Browser DuckDB-Wasm)**:
-   - Server-side DuckDB attaches the DuckLake catalog (`ATTACH 'ducklake:catalog'`) to execute heavy historical scans and cross-partition rollups near storage.
-   - Server streams resulting Arrow batches to browser DuckDB-Wasm, which powers instant (sub-5ms) client-side filtering, sorting, and trace waterfall exploration with zero network lag.
-
-6. **Time Travel & Auditing**:
-   - Supports historical snapshot queries (`AT SNAPSHOT '...'`) for post-mortem incident investigations and reproducible telemetry audits.
-
 ---
 
-## Phase 9: Session Replay & Frontend Observability
+## Phase 11: Session Replay & Frontend Observability
 
-Beyond backend telemetry (traces, metrics, and server logs), modern digital experience monitoring requires capturing the user's actual client-side journey. **Phase 9** introduces **Session Replay & Frontend Observability**, enabling engineers to reproduce user-facing bugs, visual regressions, and frontend exceptions pixel-for-pixel:
+Beyond backend telemetry (traces, metrics, and server logs), modern digital experience monitoring requires capturing the user's actual client-side journey. **Phase 10** introduces **Session Replay & Frontend Observability**, enabling engineers to reproduce user-facing bugs, visual regressions, and frontend exceptions pixel-for-pixel:
 
 ```mermaid
 flowchart TD
@@ -285,7 +313,7 @@ flowchart TD
      - *Track 2*: Browser Console Logs (`console.error`, `console.warn`) and uncaught exceptions.
      - *Track 3*: Client Network Waterfall (XHR, Fetch requests with latency and status code badges).
      - *Track 4*: Correlated backend distributed trace spans.
-   - Zero-copy streaming via the backend storage proxy (`GET /api/v1/storage/sessions/...`), enabling DuckDB-Wasm to query session metadata and stream replay chunks on-demand without unbounded browser RAM consumption.
+   - Replay chunks and session metadata stream on-demand through server queries without client S3 exposure or unbounded browser RAM consumption.
 
 
 

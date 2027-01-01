@@ -16,8 +16,8 @@ OpenObserve's ingestion and storage lifecycle serves as our architectural refere
 4. **Immutable Analytical Parquet Files**: Parquet files are written once, closed, synced, and atomically renamed. Completed files are never mutated.
 5. **Correctness and Durability over Premature Throughput**: Telemetry is acknowledged only after being durably committed to non-volatile storage.
 6. **No Phantom Exactly-Once Claims**: Designed for recoverable at-least-once delivery; idempotency handled via trace/span IDs and metric series timestamps.
-7. **Zero Pre-Signed Direct S3 URLs**: Storage is strictly private. Client queries (DuckDB-Wasm and DuckDB CLI) route through the streaming byte-range storage proxy with in-memory Parquet footer caching.
-8. **Decoupled Analytics**: Zero-copy SQL execution via DuckDB CLI and in-browser DuckDB-Wasm.
+7. **Zero Client Access to S3 or Parquet**: S3 storage remains strictly private. No pre-signed URLs, no public CORS, and no client-side Parquet reads. All client data access goes through the server query API (`POST /api/v1/query`), which returns Arrow IPC result tables only. There is no browser-side query engine (DuckDB-Wasm).
+8. **Decoupled Server Analytics**: Query execution runs on the server using an isolated native DuckDB executor bounded by memory multipliers and result caches, leaving browser clients thin and lightweight.
 
 ---
 
@@ -40,10 +40,11 @@ flowchart TD
             S3Uploader["S3 Streaming Uploader"]
         end
 
-        subgraph QueryPlane ["Query & Storage Proxy Plane"]
+        subgraph QueryPlane ["Server Query Plane"]
+            QueryAPI["Server Query Service\n(POST /api/v1/query)"]
+            DuckDBExec["Bounded Native DuckDB Executor\n(DuckLake Catalog Engine)"]
+            ResultCache["Result Cache (LRU)"]
             ManifestAPI["Query Manifest Provider\n(/api/v1/query/manifest)"]
-            FooterCache["Parquet Footer LRU Cache\n(In-Memory RAM)"]
-            StorageProxy["Streaming Byte-Range Proxy\n(/api/v1/storage/*)"]
         end
     end
 
@@ -58,8 +59,8 @@ flowchart TD
     end
 
     subgraph FrontendQuery ["Analysis & Dashboard Layer"]
-        DuckDBCLI["DuckDB CLI"]
-        Dashboard["Web Dashboard\n(DuckDB-Wasm)"]
+        DuckDBCLI["DuckDB CLI\n(Operator direct access)"]
+        Dashboard["Web Dashboard\n(Thin Client, Observable Plot)"]
     end
 
     App -->|OTLP HTTP Protobuf/JSON| Router
@@ -75,12 +76,13 @@ flowchart TD
     FinalParquet -->|5. Upload| S3Uploader
     S3Uploader -->|6. PUT S3| S3Bucket
 
-    Dashboard -->|POST /api/v1/query/manifest| ManifestAPI
-    Dashboard -->|Range GET /api/v1/storage/*| StorageProxy
-    DuckDBCLI -->|Range GET /api/v1/storage/*| StorageProxy
+    Dashboard -->|POST /api/v1/query (Typed Kind)| QueryAPI
+    QueryAPI --> ResultCache
+    QueryAPI --> DuckDBExec
+    DuckDBExec -->|Internal Read / DuckLake| S3Bucket
+    QueryAPI -->|Arrow IPC Table| Dashboard
 
-    StorageProxy -->|Check Footer| FooterCache
-    StorageProxy -->|Range GET S3| S3Bucket
+    DuckDBCLI -->|Direct Parquet verification| FinalParquet
 ```
 
 ---
@@ -94,9 +96,9 @@ flowchart TD
 | **Arrow/Parquet Engine**| Apache Arrow Go (`arrow-go/v18`) converting telemetry into columnar Parquet. | Enforces schema validation, UTC nanosecond timestamps, and Snappy compression. |
 | **Atomic Publisher** | Atomically moves `.tmp.parquet` to final partition path via filesystem rename. | Guarantees query engine never reads partially written files. |
 | **S3 Streaming Uploader** | Streams completed Parquet files to SeaweedFS or AWS S3. | Network retry with backoff; WAL protects uncommitted files. |
-| **Footer LRU Cache** | Caches Parquet file footers (metadata & schema) in RAM. | High cache hit rate (>90%) for DuckDB range queries; bounded memory. |
-| **Storage Proxy** | Authenticated streaming byte-range proxy (`/api/v1/storage/*`). | Strict private S3 security boundary; handles HTTP 206 Partial Content. |
-| **Manifest Provider** | Resolves time-partitioned Parquet files for query planning (`/api/v1/query/manifest`). | Prunes partitions based on query time window and service filters. |
+| **Server Query Service** | Executes bounded native DuckDB queries (`POST /api/v1/query`) over DuckLake and streams Arrow IPC results. | Admission control rejects oversized queries; isolated executor protects ingestion. |
+| **Result LRU Cache** | In-memory cache for executed query results keyed by kind, parameters, and DuckLake snapshot ID. | Bounded memory; cache misses fall through to the native executor. |
+| **Manifest Provider** | Resolves time-partitioned Parquet files for query planning and operator inspection (`/api/v1/query/manifest`). | Prunes partitions based on query time window and service filters. |
 
 ---
 

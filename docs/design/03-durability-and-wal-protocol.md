@@ -142,3 +142,97 @@ flowchart TD
 - **At-Least-Once Delivery**: The system guarantees zero loss of acknowledged records. 
 - **Duplicate Window**: In the rare event of a crash during segment rotation where upstream re-sends an unacknowledged batch whose predecessor batch was in the same segment, upstream retries may introduce duplicate spans. Applications should rely on `trace_id` + `span_id` deduplication during query execution if duplicate-free exact metrics are required.
 
+
+---
+
+## Design Change (Phase 7): Decoupled, Batched DuckLake Commit Pipeline
+
+### Problem with the inline commit
+
+Today each OTLP request writes its own Parquet file and calls `LakehouseRepository.CommitParquet` before responding. That call runs `INSERT ... SELECT * FROM read_parquet(staged)` behind a single mutex (`c.mu`). Consequences:
+
+1. **Commit rate is capped by one commit's latency.** Requests queue behind the mutex, across all signals.
+2. **Double write.** DuckLake re-reads the staged file and writes a new Parquet file to S3, so each batch is written twice. The staged file (with its bloom filter and `body_tokens`) is not the file that lands in S3.
+3. **Failed commits are only logged.** The client already received success, and the data stays local and unregistered (an orphan).
+4. **Catalog growth.** One snapshot and one tiny file per request, with S3 `PUT` costs to match.
+
+### New pipeline
+
+The request path only appends to the spool. Everything else runs in bounded background stages.
+
+```mermaid
+flowchart LR
+    Req["OTLP request"] --> Spool["Append to spool + fsync"]
+    Spool --> Ack["200 OK"]
+    Spool --> Rotate["Rotate segment\n(size / age / records)"]
+    Rotate --> Build["Parquet Builder\n(1 file per service per segment)"]
+    Build --> Upload["Upload to S3\n(deterministic key)"]
+    Upload --> Commit["Committer (per signal)\nregister N files in one snapshot"]
+    Commit --> Retire["Retire spool segment"]
+```
+
+| Stage | Responsibility | Bounded by |
+| :--- | :--- | :--- |
+| **Append** (request path) | Frame, write and `fsync` into `.spool.tmp`, then ack | Spool byte budget (§Backpressure) |
+| **Rotate** | Close the segment and rename it to `.spool` | Size 64 MiB, age 30 s, 50k records (as above) |
+| **Parquet Builder** | Decode frames, split rows by `service_name`, write one Parquet file per service (`.tmp.parquet` → fsync → rename) with bloom filter and `body_tokens` | Worker pool of `BUILDER_WORKERS` |
+| **Uploader** | Stream the final file to its deterministic key, e.g. `logs/service_name=auth/{segment_id}-{n}.parquet` | `UPLOAD_WORKERS`, retries with backoff |
+| **Committer** (one per signal) | Register uploaded files in DuckLake with `ducklake_add_data_files`, several files per transaction | One in-flight commit per signal, bounded queue |
+| **Retire** | Delete the spool segment only after the commit succeeds | n/a |
+
+### Key decisions
+
+1. **Ack boundary is the spool, not the commit.** This also fixes the "failed commit only logged" problem: a segment stays in `.spool` until its files are registered, so a failed commit is retried and never dropped.
+2. **Register, do not rewrite.** The committer registers the already-built Parquet file instead of `INSERT ... SELECT`. This removes the second write and keeps the bloom filter, `body_tokens` and footer metadata exactly as written.
+   - Because tables are `PARTITIONED BY (service_name)`, the builder writes one file per service under a Hive-style path so registration can map files to partitions.
+3. **Group commit.** One transaction registers every file that is ready for that signal (up to `COMMIT_MAX_FILES`, or after `COMMIT_INTERVAL`, default 10 s). This turns request rate into snapshot rate: snapshots per hour depend on the commit interval, not on traffic.
+4. **One committer per signal.** Traces, metrics and logs commit independently, replacing the single global mutex. Each committer retries on DuckLake snapshot conflicts with jittered backoff.
+5. **Idempotent registration.** Object keys are deterministic (`segment_id` + service + index). Before registering, the committer checks the catalog for the path and skips files already registered. A crash between upload and registration therefore replays safely and produces no duplicates.
+6. **Reconciliation job.** At startup and then periodically, list the S3 prefix and compare it with the catalog:
+   - In S3 but not in the catalog and the matching segment is gone: register it (if its footer `rta.segment_id` is valid) or delete it after a grace period. This closes the orphaned-file gap.
+   - In the catalog but missing in S3: raise an alert (never silently ignore).
+7. **Writer isolation.** The committer uses its own DuckDB connection. The read-only query executor from Phase 6 uses a different instance, so queries never block commits and commits never block queries.
+
+### Backpressure (invariant 5)
+
+Ingestion returns `429`/`503` with `Retry-After` when any of these holds:
+
+| Condition | Default |
+| :--- | :--- |
+| Pending spool bytes (unrotated + unregistered) exceed `SPOOL_MAX_BYTES` | 2 GiB |
+| Commit lag (oldest unregistered segment age) exceeds `COMMIT_MAX_LAG` | 5 min |
+| Disk full (`ENOSPC`) | n/a |
+
+All stage queues are bounded channels. No unbounded goroutines.
+
+### Freshness tradeoff
+
+Data becomes queryable after rotation + build + upload + commit. With default settings that is roughly `COMMIT_INTERVAL` + build/upload time (tens of seconds), not per-request. This does not provide live tail; that remains a separate concern. Lower the interval if freshness matters more than snapshot count.
+
+### Additional failure modes
+
+| Failure Scenario | System Behavior | Data Integrity Result |
+| :--- | :--- | :--- |
+| **Crash after upload, before registration** | Object in S3, segment still in `.spool` | Replay rebuilds to the same key, registration is idempotent. **No loss, no duplicate.** |
+| **Crash after registration, before spool retire** | File registered, segment still present | Recovery finds the path in the catalog and retires the segment. **No duplicate.** |
+| **Catalog unavailable** | Committer retries with backoff, spool grows | Ack is unaffected until `SPOOL_MAX_BYTES` or `COMMIT_MAX_LAG`, then ingest returns 503. **No loss.** |
+| **S3 unavailable** | Uploader retries, spool grows | Same as above |
+| **Snapshot conflict** | Committer retries with backoff | No data effect |
+
+Delivery guarantee is unchanged: **at-least-once**, with duplicates possible only in the window described above.
+
+### Verification (per `AGENTS.md`)
+
+1. **Baseline benchmark first.** Run `telemetrygen` at rising request rates against the current inline path. Record commit latency, requests/s at the knee, snapshots/hour and file count. Repeat after the change and keep both results in `docs/tech/testing-and-benchmarking-guide.md`.
+2. **Crash tests:** `kill -9` at each stage boundary (after spool, after build, after upload, after registration) and assert, with the DuckDB CLI, that spans, metric points and log records are all present exactly once per `segment_id`.
+3. **Idempotency:** run the committer twice over the same segment and assert one catalog entry per file.
+4. **Backpressure:** stall the catalog and S3, and assert 429/503 and no unbounded goroutine or memory growth.
+5. **Snapshot count:** with a 10 s commit interval, assert snapshots per hour stay near 360 per signal regardless of request rate.
+6. **Registration check:** confirm the bloom filter and `body_tokens` survive in S3 objects by reading their footers.
+7. Run with `CGO_ENABLED=1` and `-race`.
+
+### Open questions
+
+- Confirm `ducklake_add_data_files` behavior with `PARTITIONED BY (service_name)` (Hive path requirements, `body_tokens` list type, schema evolution with `ADD COLUMN`).
+- Confirm that concurrent commits to different tables only conflict at the snapshot level, and how the retry behaves under PostgreSQL vs. SQLite catalogs.
+- Whether one file per service per segment produces files that are too small at low traffic. Compaction (Phase 8) is the intended fix.

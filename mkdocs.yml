@@ -1,4 +1,4 @@
-site_name: "RTA — Real-Time Analytics"
+site_name: "Sutra"
 site_description: "Self-hosted OpenTelemetry observability backend powered by Parquet, DuckLake, and DuckDB"
 site_url: "https://deepakdinesh1123.github.io/rta/"
 repo_name: "deepakdinesh1123/rta"
@@ -7,25 +7,29 @@ repo_url: "https://github.com/deepakdinesh1123/rta"
 theme:
   name: material
   palette:
-    - scheme: default
-      primary: indigo
-      accent: indigo
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
     - scheme: slate
-      primary: indigo
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
   features:
+    - navigation.instant
     - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
     - navigation.top
     - search.suggest
     - search.highlight
     - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
 
 markdown_extensions:
   - admonition
@@ -41,34 +45,54 @@ markdown_extensions:
   - pymdownx.snippets
   - pymdownx.tabbed:
       alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - tables
   - attr_list
   - md_in_html
+
+extra_css:
+  - stylesheets/extra.css
 
 extra_javascript:
   - javascripts/mermaid.min.js
 
 nav:
-  - Overview: index.md
-  - Design Specifications:
-      - 01. Architecture Overview: design/01-architecture-overview.md
-      - 02. OTLP Ingestion & Storage Engine: design/02-otlp-ingestion-and-storage-engine.md
-      - 03. Durability & WAL Protocol: design/03-durability-and-wal-protocol.md
-      - 04. Trace Schema & Arrow Mapping: design/04-trace-schema-and-arrow-mapping.md
-      - 05. Rotation & Memory Management: design/05-rotation-and-memory-management.md
-      - 06. Future Phases Architecture: design/06-future-phases.md
-      - 07. Metrics Schema & Arrow Mapping: design/07-metrics-schema-and-arrow-mapping.md
-      - 08. Web Dashboard Architecture: design/08-web-dashboard-architecture.md
-      - 09. Logs Schema & Arrow Mapping: design/09-logs-schema-and-arrow-mapping.md
-      - 10. Backend Service & Query API: design/10-backend-service-and-storage-proxy.md
-      - 11. Server Query Service: design/11-server-query-service.md
-  - Technical Specifications:
-      - Tech Stack & Compatibility: tech/tech-stack-and-compatibility.md
-      - Spool / WAL Binary Format: tech/spool-wal-format-spec.md
-      - Trace Parquet Schema & DuckDB: tech/parquet-schema-spec.md
-      - Metrics Parquet Schema & DuckDB: tech/metrics-parquet-schema-spec.md
-      - Logs Parquet Schema & DuckDB: tech/logs-parquet-schema-spec.md
-      - Configuration Specification: tech/configuration-spec.md
-      - Testing & Benchmarking Guide: tech/testing-and-benchmarking-guide.md
-      - Dashboard Technical Specification: tech/dashboard-tech-spec.md
-
+  - Home: index.md
+  - Getting Started:
+      - Quickstart: getting-started/quickstart.md
+      - Sending Telemetry: getting-started/sending-telemetry.md
+      - Configuration: getting-started/configuration.md
+  - Guides:
+      - Traces: guides/traces.md
+      - Metrics: guides/metrics.md
+      - Logs: guides/logs.md
+      - SQL Studio: guides/sql-studio.md
+      - Self-Hosting & Deployment: guides/deployment.md
+  - Reference:
+      - API Reference: reference/api.md
+      - Table Schemas: reference/schemas.md
+  - Roadmap: roadmap.md
+  - Architecture:
+      - Design Specifications:
+          - 01. Architecture Overview: design/01-architecture-overview.md
+          - 02. OTLP Ingestion & Storage Engine: design/02-otlp-ingestion-and-storage-engine.md
+          - 03. Durability & WAL Protocol: design/03-durability-and-wal-protocol.md
+          - 04. Trace Schema & Arrow Mapping: design/04-trace-schema-and-arrow-mapping.md
+          - 05. Rotation & Memory Management: design/05-rotation-and-memory-management.md
+          - 06. Future Phases Architecture: design/06-future-phases.md
+          - 07. Metrics Schema & Arrow Mapping: design/07-metrics-schema-and-arrow-mapping.md
+          - 08. Web Dashboard Architecture: design/08-web-dashboard-architecture.md
+          - 09. Logs Schema & Arrow Mapping: design/09-logs-schema-and-arrow-mapping.md
+          - 10. Backend Service & Query API: design/10-backend-service-and-storage-proxy.md
+          - 11. Server Query Service: design/11-server-query-service.md
+      - Technical Specifications:
+          - Tech Stack & Compatibility: tech/tech-stack-and-compatibility.md
+          - Spool / WAL Binary Format: tech/spool-wal-format-spec.md
+          - Trace Parquet Schema & DuckDB: tech/parquet-schema-spec.md
+          - Metrics Parquet Schema & DuckDB: tech/metrics-parquet-schema-spec.md
+          - Logs Parquet Schema & DuckDB: tech/logs-parquet-schema-spec.md
+          - Configuration Specification: tech/configuration-spec.md
+          - Testing & Benchmarking Guide: tech/testing-and-benchmarking-guide.md
+          - Dashboard Technical Specification: tech/dashboard-tech-spec.md

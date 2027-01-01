@@ -1,5 +1,8 @@
 # Durability & WAL Protocol Specification
 
+!!! info "Planned Feature — Phase 7"
+    Durable `.spool` WAL ingestion and asynchronous batched DuckLake commits are **not yet implemented** in `v0.0.1` Alpha. Currently, OTLP ingestion writes atomic local Parquet files and commits synchronously to DuckLake/S3 before returning `200 OK`. See the [Roadmap](../roadmap.md#phase-7-durable-spool-wal-protocol).
+
 ## The Durability Boundary
 
 The fundamental durability invariant of the `parquetexporter` is:

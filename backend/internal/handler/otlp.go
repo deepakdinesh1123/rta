@@ -30,14 +30,14 @@ func (h *OTLPHandler) ServeTraces(w http.ResponseWriter, r *http.Request) {
 	contentType := r.Header.Get("Content-Type")
 	contentEncoding := r.Header.Get("Content-Encoding")
 
-	body, ok := h.readBody(w, r, contentType)
+	body, ok := h.readBody(w, r)
 	if !ok {
 		return
 	}
 
 	respBytes, err := h.svc.IngestTraces(r.Context(), contentType, contentEncoding, body)
 	if err != nil {
-		h.handleIngestError(w, contentType, err)
+		h.handleIngestError(w, err)
 		return
 	}
 
@@ -54,14 +54,14 @@ func (h *OTLPHandler) ServeMetrics(w http.ResponseWriter, r *http.Request) {
 	contentType := r.Header.Get("Content-Type")
 	contentEncoding := r.Header.Get("Content-Encoding")
 
-	body, ok := h.readBody(w, r, contentType)
+	body, ok := h.readBody(w, r)
 	if !ok {
 		return
 	}
 
 	respBytes, err := h.svc.IngestMetrics(r.Context(), contentType, contentEncoding, body)
 	if err != nil {
-		h.handleIngestError(w, contentType, err)
+		h.handleIngestError(w, err)
 		return
 	}
 
@@ -78,31 +78,31 @@ func (h *OTLPHandler) ServeLogs(w http.ResponseWriter, r *http.Request) {
 	contentType := r.Header.Get("Content-Type")
 	contentEncoding := r.Header.Get("Content-Encoding")
 
-	body, ok := h.readBody(w, r, contentType)
+	body, ok := h.readBody(w, r)
 	if !ok {
 		return
 	}
 
 	respBytes, err := h.svc.IngestLogs(r.Context(), contentType, contentEncoding, body)
 	if err != nil {
-		h.handleIngestError(w, contentType, err)
+		h.handleIngestError(w, err)
 		return
 	}
 
 	h.writeSuccess(w, contentType, respBytes)
 }
 
-func (h *OTLPHandler) readBody(w http.ResponseWriter, r *http.Request, contentType string) ([]byte, bool) {
+func (h *OTLPHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	defer func() { _ = r.Body.Close() }()
 	r.Body = http.MaxBytesReader(w, r.Body, h.svc.MaxBodyBytes())
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			h.writeError(w, contentType, "Request body exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			h.writeError(w, "Request body exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 			return nil, false
 		}
-		h.writeError(w, contentType, "Failed to read request body", http.StatusBadRequest)
+		h.writeError(w, "Failed to read request body", http.StatusBadRequest)
 		return nil, false
 	}
 	return body, true
@@ -118,26 +118,26 @@ func (h *OTLPHandler) writeSuccess(w http.ResponseWriter, contentType string, da
 	_, _ = w.Write(data)
 }
 
-func (h *OTLPHandler) handleIngestError(w http.ResponseWriter, contentType string, err error) {
+func (h *OTLPHandler) handleIngestError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrPayloadTooLarge):
-		h.writeError(w, contentType, err.Error(), http.StatusRequestEntityTooLarge)
+		h.writeError(w, err.Error(), http.StatusRequestEntityTooLarge)
 	case errors.Is(err, service.ErrInvalidPayload):
-		h.writeError(w, contentType, err.Error(), http.StatusBadRequest)
+		h.writeError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, service.ErrTooManyIngestRequests):
 		w.Header().Set("Retry-After", "5")
-		h.writeError(w, contentType, "Ingestion capacity exceeded, retry later", http.StatusTooManyRequests)
+		h.writeError(w, "Ingestion capacity exceeded, retry later", http.StatusTooManyRequests)
 	default:
 		// Per OTLP/HTTP spec, 503 Service Unavailable signals upstream SDKs/Collectors to retry with backoff.
 		w.Header().Set("Retry-After", "5")
-		h.writeError(w, contentType, "Telemetry storage temporarily unavailable", http.StatusServiceUnavailable)
+		h.writeError(w, "Telemetry storage temporarily unavailable", http.StatusServiceUnavailable)
 	}
 }
 
-func (h *OTLPHandler) writeError(w http.ResponseWriter, contentType, errMsg string, statusCode int) {
+func (h *OTLPHandler) writeError(w http.ResponseWriter, errMsg string, statusCode int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"code":    statusCode,
 		"message": errMsg,
 	})

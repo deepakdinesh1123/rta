@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: RTA Backend API
+  title: Sutra Backend API
   description: |
-    High-performance, minimal observability backend service for RTA (Real-Time Analytics).
+    High-performance, minimal observability backend service for Sutra.
     Provides server-side analytical queries over Apache Arrow IPC streams, metadata discovery,
     and OpenObserve-style direct in-process OTLP HTTP ingestion.
     Pre-signed direct S3 URLs and client Parquet reads are explicitly disallowed.

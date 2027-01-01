@@ -76,7 +76,7 @@ flowchart TD
     FinalParquet -->|5. Upload| S3Uploader
     S3Uploader -->|6. PUT S3| S3Bucket
 
-    Dashboard -->|POST /api/v1/query (Typed Kind)| QueryAPI
+    Dashboard -->|"POST /api/v1/query (Typed Kind)"| QueryAPI
     QueryAPI --> ResultCache
     QueryAPI --> DuckDBExec
     DuckDBExec -->|Internal Read / DuckLake| S3Bucket

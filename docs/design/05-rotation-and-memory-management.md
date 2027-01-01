@@ -1,5 +1,8 @@
 # File Rotation & Memory Management Design
 
+!!! info "Planned Feature — Phase 7"
+    Spool segment rotation and WAL-backed crash recovery described in this document are **not yet implemented** in `v0.0.1` Alpha (concurrency backpressure via `INGEST_MAX_CONCURRENT` and graceful HTTP shutdown are already active). See the [Roadmap](../roadmap.md#phase-7-durable-spool-wal-protocol).
+
 ## Overview
 
 A robust telemetry pipeline must guard against two critical failure modes:
@@ -49,7 +52,7 @@ The exporter operates under strict memory bounds. No unbounded buffers or gorout
 ```mermaid
 flowchart TD
     OTLP["OTLP Ingestion Stream"] --> IngestBuffer["Backend Bounded Ingest Buffer"]
-    IngestBuffer -->|Batch (Worker Pool)| ExporterWrite["Exporter Append & Sync"]
+    IngestBuffer -->|"Batch (Worker Pool)"| ExporterWrite["Exporter Append & Sync"]
     
     subgraph MemoryGuard ["Memory Guard & Backpressure"]
         ExporterWrite --> CheckSpoolBacklog{"Pending .spool backlog > Max Limit?"}

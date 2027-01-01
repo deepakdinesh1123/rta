@@ -21,7 +21,7 @@ The RTA backend service is configured via environment variables parsed into `bac
 ### Ingestion & Local Staging
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `SPOOL_DIRECTORY` | `/tmp/rta/spool` | Local directory for durable spool segments. |
+| `SPOOL_DIRECTORY` | `/tmp/rta/spool` | Local directory reserved for Phase 7 durable WAL spool segments (checked by `/api/v1/ready`; see [Roadmap](../roadmap.md#phase-7-durable-spool-wal-protocol)). |
 | `OUTPUT_DIRECTORY` | `/tmp/rta/output` | Local staging root directory for atomic Parquet writes before DuckLake commit. |
 | `COMPRESSION` | `snappy` | Parquet compression codec (`snappy`, `zstd`, `none`). |
 | `OTLP_MAX_BODY_BYTES` | `33554432` (32 MiB) | Maximum allowed raw HTTP request body size on `/v1/{traces,metrics,logs}`. |

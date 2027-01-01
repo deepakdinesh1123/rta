@@ -21,7 +21,7 @@ type HealthHandler struct {
 // NewHealthHandler initializes a new HealthHandler.
 func NewHealthHandler(healthService service.HealthService, version string) *HealthHandler {
 	if version == "" {
-		version = "1.0.0"
+		version = "0.0.1"
 	}
 	return &HealthHandler{
 		startTime:     time.Now(),

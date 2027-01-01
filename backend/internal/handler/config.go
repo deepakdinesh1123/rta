@@ -10,7 +10,7 @@ import (
 // DefaultConfig returns the static configuration payload for frontend bootstrap.
 func DefaultConfig() api.ConfigResponse {
 	env := "production"
-	ver := "1.0.0"
+	ver := "0.0.1"
 	currencyPrefix := "$"
 	durationMultipliers := map[string]float64{
 		"ns": 1,

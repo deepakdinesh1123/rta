@@ -6,7 +6,7 @@ info:
     Provides server-side analytical queries over Apache Arrow IPC streams, metadata discovery,
     and OpenObserve-style direct in-process OTLP HTTP ingestion.
     Pre-signed direct S3 URLs and client Parquet reads are explicitly disallowed.
-  version: 1.0.0
+  version: 0.0.1
   license:
     name: Apache 2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html

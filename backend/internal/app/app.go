@@ -175,7 +175,7 @@ func BuildRouter(
 	logger *zap.Logger,
 ) http.Handler {
 	apiServer := handler.NewServer(
-		handler.NewHealthHandler(services.Health, "1.0.0"),
+		handler.NewHealthHandler(services.Health, "0.0.1"),
 		handler.NewServicesHandler(services.Catalog),
 		handler.NewOTLPHandler(services.Ingest),
 		handler.NewQueryHandler(services.Query, logger),

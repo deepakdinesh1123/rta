@@ -88,9 +88,13 @@ func TracesToRecordBatch(alloc memory.Allocator, td ptrace.Traces) (arrow.Record
 
 				startNano := int64(span.StartTimestamp())
 				endNano := int64(span.EndTimestamp())
+				durationNano := endNano - startNano
+				if durationNano < 0 {
+					durationNano = 0
+				}
 				startTimeBuilder.Append(startNano)
 				endTimeBuilder.Append(endNano)
-				durationBuilder.Append(endNano - startNano)
+				durationBuilder.Append(durationNano)
 
 				spanKindBuilder.Append(spanKindToString(span.Kind()))
 				statusCodeBuilder.Append(statusCodeToString(span.Status().Code()))

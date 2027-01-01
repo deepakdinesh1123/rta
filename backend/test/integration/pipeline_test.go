@@ -2,25 +2,18 @@ package integration_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/deepakdinesh1123/rta/backend/internal/api"
+	"github.com/deepakdinesh1123/rta/backend/internal/app"
 	"github.com/deepakdinesh1123/rta/backend/internal/config"
-	"github.com/deepakdinesh1123/rta/backend/internal/db"
-	"github.com/deepakdinesh1123/rta/backend/internal/handler"
-	"github.com/deepakdinesh1123/rta/backend/internal/router"
-	rtaS3 "github.com/deepakdinesh1123/rta/backend/internal/s3"
-	"github.com/deepakdinesh1123/rta/backend/internal/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -35,20 +28,21 @@ import (
 // TestEndToEndPipeline exercises the complete data pipeline over real HTTP transports:
 // OTLP Ingestion -> SQLite Catalog -> Parquet Generator -> S3 & Storage Proxy -> Query Manifest
 func TestEndToEndPipeline(t *testing.T) {
+	s3Server := startSeaweedFS(t)
+
 	tempDir := t.TempDir()
 	spoolDir := filepath.Join(tempDir, "spool")
 	outputDir := filepath.Join(tempDir, "output")
 	dbPath := filepath.Join(tempDir, "catalog.db")
 
 	cfg := &config.Config{
-		Host:            "127.0.0.1",
-		Port:            0,
-		SpoolDir:        spoolDir,
-		OutputDir:       outputDir,
-		Compression:     "snappy",
-		FooterCacheSize: 50,
+		Host:        "127.0.0.1",
+		Port:        0,
+		SpoolDir:    spoolDir,
+		OutputDir:   outputDir,
+		Compression: "snappy",
 	}
-	cfg.S3.Endpoint = "http://127.0.0.1:8333"
+	cfg.S3.Endpoint = s3Server.URL
 	cfg.S3.Bucket = "rta-telemetry"
 	cfg.S3.Region = "us-east-1"
 	cfg.S3.ForcePathStyle = true
@@ -57,40 +51,13 @@ func TestEndToEndPipeline(t *testing.T) {
 	cfg.DB.Driver = "sqlite"
 	cfg.DB.DSN = dbPath
 
-	require.NoError(t, os.MkdirAll(spoolDir, 0o755))
-	require.NoError(t, os.MkdirAll(outputDir, 0o755))
-
-	// 1. Initialize DB and apply migrations
-	database, err := db.Open(cfg.DB.Driver, cfg.DB.DSN)
-	require.NoError(t, err)
-	defer func() { _ = database.Close() }()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	require.NoError(t, database.Ping(ctx))
-
 	logger := zap.NewNop()
-	s3Client := rtaS3.NewClient(cfg)
-	footerCache, err := service.NewFooterCache(cfg.FooterCacheSize)
+	application, err := app.New(t.Context(), cfg, logger)
 	require.NoError(t, err)
-
-	servicesSvc := service.NewServicesService(database)
-	manifestSvc := service.NewManifestService(s3Client, logger)
-	storageSvc := service.NewStorageProxyService(s3Client, footerCache, logger)
-	ingestSvc, err := service.NewIngestService(cfg, servicesSvc, logger)
-	require.NoError(t, err)
-
-	healthH := handler.NewHealthHandler(s3Client, cfg.SpoolDir, "1.0.0")
-	servicesH := handler.NewServicesHandler(servicesSvc)
-	manifestH := handler.NewManifestHandler(manifestSvc)
-	storageH := handler.NewStorageHandler(storageSvc)
-	otlpH := handler.NewOTLPHandler(ingestSvc)
-
-	server := handler.NewServer(healthH, servicesH, manifestH, storageH, otlpH)
-	httpHandler := router.NewRouter(server)
+	defer func() { _ = application.Close() }()
 
 	// Start real network listener
-	ts := httptest.NewServer(httpHandler)
+	ts := httptest.NewServer(application.Router())
 	defer ts.Close()
 	client := ts.Client()
 
@@ -152,68 +119,201 @@ func TestEndToEndPipeline(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.ElementsMatch(t, []string{"auth-gateway", "inventory-worker", "order-service"}, servicesResp.Services)
 
-	// 7. Verify Parquet files were created locally
+	// 7. Verify local staged Parquet files were cleaned up after DuckLake commit (no disk leak)
 	traceFiles, err := filepath.Glob(filepath.Join(outputDir, "traces", "*.parquet"))
 	require.NoError(t, err)
-	require.Len(t, traceFiles, 1, "expected 1 traces parquet file")
+	assert.Empty(t, traceFiles, "expected staged traces parquet file to be removed after DuckLake commit")
 
 	metricFiles, err := filepath.Glob(filepath.Join(outputDir, "metrics", "*.parquet"))
 	require.NoError(t, err)
-	require.Len(t, metricFiles, 1, "expected 1 metrics parquet file")
+	assert.Empty(t, metricFiles, "expected staged metrics parquet file to be removed after DuckLake commit")
 
 	logFiles, err := filepath.Glob(filepath.Join(outputDir, "logs", "*.parquet"))
 	require.NoError(t, err)
-	require.Len(t, logFiles, 1, "expected 1 logs parquet file")
+	assert.Empty(t, logFiles, "expected staged logs parquet file to be removed after DuckLake commit")
 
-	// 8. Validate Parquet metadata and row counts
-	rdr, err := file.OpenParquetFile(traceFiles[0], false)
+	// 8. Test Server Query API - Traces (POST /api/v1/traces)
+	nowNano := time.Now().UTC().UnixNano()
+	oneHourAgoNano := nowNano - int64(1*time.Hour)
+	tracesQueryBody, _ := json.Marshal(api.TracesQueryRequest{
+		TimeRange: api.TimeRange{
+			StartTimeUnixNano: oneHourAgoNano,
+			EndTimeUnixNano:   nowNano + int64(time.Hour),
+		},
+	})
+	req, err = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/traces", bytes.NewReader(tracesQueryBody))
 	require.NoError(t, err)
-	assert.Equal(t, int64(5), rdr.MetaData().NumRows)
-	_ = rdr.Close()
-
-	// 9. Validate Query Manifest API (POST /api/v1/query/manifest)
-	manifestPayload := map[string]interface{}{
-		"signals":     []string{"traces", "metrics", "logs"},
-		"time_preset": "all",
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	traceArrowBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, err)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("traces query failed: %d, body=%s", resp.StatusCode, string(traceArrowBytes))
 	}
-	payloadBytes, _ := json.Marshal(manifestPayload)
-	req, err = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/query/manifest", bytes.NewReader(payloadBytes))
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "application/vnd.apache.arrow.stream", resp.Header.Get("Content-Type"))
+	assert.NotEmpty(t, traceArrowBytes)
+
+	// 12. Test Server Query API - Metrics (POST /api/v1/metrics)
+	metricsQueryBody, _ := json.Marshal(api.MetricsQueryRequest{
+		TimeRange: api.TimeRange{
+			StartTimeUnixNano: oneHourAgoNano,
+			EndTimeUnixNano:   nowNano + int64(time.Hour),
+		},
+	})
+	req, err = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/metrics", bytes.NewReader(metricsQueryBody))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err = client.Do(req)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	var manifestResp api.ManifestResponse
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&manifestResp))
+	assert.Equal(t, "application/vnd.apache.arrow.stream", resp.Header.Get("Content-Type"))
+	metricArrowBytes, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	assert.NotNil(t, manifestResp.QueryWindow)
-
-	// 10. Validate Storage Proxy with Byte Range Requests & In-Memory Footer Caching
-	targetParquet := traceFiles[0]
-	fileBytes, err := os.ReadFile(targetParquet)
 	require.NoError(t, err)
-	require.Greater(t, len(fileBytes), 16)
+	assert.NotEmpty(t, metricArrowBytes)
 
-	relKey := fmt.Sprintf("traces/%s", filepath.Base(targetParquet))
-
-	// Pre-seed cache to test storage proxy byte range response
-	footerCache.Set(relKey, "bytes=0-15", fileBytes[0:16])
-
-	// Byte range request
-	req, err = http.NewRequest(http.MethodGet, ts.URL+"/api/v1/storage/"+relKey, nil)
+	// 13. Test Server Query API - Logs (POST /api/v1/logs)
+	logsQueryBody, _ := json.Marshal(api.LogsQueryRequest{
+		TimeRange: api.TimeRange{
+			StartTimeUnixNano: oneHourAgoNano,
+			EndTimeUnixNano:   nowNano + int64(time.Hour),
+		},
+	})
+	req, err = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/logs", bytes.NewReader(logsQueryBody))
 	require.NoError(t, err)
-	req.Header.Set("Range", "bytes=0-15")
+	req.Header.Set("Content-Type", "application/json")
 	resp, err = client.Do(req)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusPartialContent, resp.StatusCode)
-	assert.Equal(t, "application/vnd.apache.parquet", resp.Header.Get("Content-Type"))
-	assert.Equal(t, "HIT", resp.Header.Get("X-Cache"))
-
-	readBytes, err := io.ReadAll(resp.Body)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "application/vnd.apache.arrow.stream", resp.Header.Get("Content-Type"))
+	logArrowBytes, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	require.NoError(t, err)
-	assert.Equal(t, 16, len(readBytes))
-	assert.Equal(t, []byte("PAR1"), readBytes[0:4], "first 4 bytes must be Parquet magic bytes PAR1")
+	assert.NotEmpty(t, logArrowBytes)
+
+	// 14. Test Server Query API - Custom SQL (POST /api/v1/query)
+	customQueryBody, _ := json.Marshal(api.CustomQueryRequest{
+		Sql: "SELECT service_name, count(*) as cnt FROM rta_lake.traces GROUP BY service_name",
+		TimeRange: api.TimeRange{
+			StartTimeUnixNano: oneHourAgoNano,
+			EndTimeUnixNano:   nowNano + int64(time.Hour),
+		},
+	})
+	req, err = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/query", bytes.NewReader(customQueryBody))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	customArrowBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "custom query failed: %s", string(customArrowBytes))
+	assert.Equal(t, "application/vnd.apache.arrow.stream", resp.Header.Get("Content-Type"))
+	assert.NotEmpty(t, customArrowBytes)
+
+	// 15. Test Partition Scoping Validation (Unbounded / Invalid time range rejected)
+	badQueryBody, _ := json.Marshal(map[string]any{
+		"time_range": map[string]any{
+			"start_time_unix_nano": nowNano,
+			"end_time_unix_nano":   nowNano - 1000, // inverted
+		},
+	})
+	req, err = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/traces", bytes.NewReader(badQueryBody))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	// 16. Test Custom SQL Validation & Sandboxing (CTE allowed, dangerous/write/introspection queries rejected)
+	limitVal := 1
+	cteQueryBody, _ := json.Marshal(api.CustomQueryRequest{
+		Sql:   "WITH recent AS (SELECT service_name FROM rta_lake.traces) SELECT service_name, count(*) AS cnt FROM recent GROUP BY service_name;",
+		Limit: &limitVal,
+		TimeRange: api.TimeRange{
+			StartTimeUnixNano: oneHourAgoNano,
+			EndTimeUnixNano:   nowNano + int64(time.Hour),
+		},
+	})
+	req, err = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/query", bytes.NewReader(cteQueryBody))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	cteBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "CTE query failed: %s", string(cteBytes))
+	assert.Equal(t, "application/vnd.apache.arrow.stream", resp.Header.Get("Content-Type"))
+	assert.Equal(t, "1", resp.Header.Get("X-RTA-Row-Count"))
+	assert.NotEmpty(t, cteBytes)
+
+	disallowedQueries := []struct {
+		name string
+		sql  string
+	}{
+		{"drop_table", "DROP TABLE rta_lake.traces"},
+		{"insert", "INSERT INTO rta_lake.traces (trace_id) VALUES ('evil')"},
+		{"copy_to_file", "COPY (SELECT 1) TO '/tmp/rta_evil.csv'"},
+		{"set_config", "SET disabled_filesystems = ''"},
+		{"stacked_ddl", "SELECT 1; DROP TABLE rta_lake.traces"},
+		{"stacked_select", "SELECT 1; SELECT 2"},
+		{"duckdb_secrets", "SELECT * FROM duckdb_secrets()"},
+		{"read_parquet_local", "SELECT * FROM read_parquet('/etc/hosts')"},
+		{"replacement_scan_local", "SELECT * FROM '/etc/hosts'"},
+		{"ducklake_metadata", "SELECT * FROM __ducklake_metadata_rta_lake.ducklake_data_file"},
+		{"current_setting", "SELECT current_setting('max_memory')"},
+		{"subquery_cte_escape", "SELECT * FROM '/etc/hosts' WHERE EXISTS (WITH \"/etc/hosts\" AS (SELECT 1) SELECT * FROM \"/etc/hosts\")"},
+	}
+
+	for _, tc := range disallowedQueries {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			body, _ := json.Marshal(api.CustomQueryRequest{
+				Sql: tc.sql,
+				TimeRange: api.TimeRange{
+					StartTimeUnixNano: oneHourAgoNano,
+					EndTimeUnixNano:   nowNano + int64(time.Hour),
+				},
+			})
+			qReq, qErr := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/query", bytes.NewReader(body))
+			require.NoError(t, qErr)
+			qReq.Header.Set("Content-Type", "application/json")
+			qResp, qErr := client.Do(qReq)
+			require.NoError(t, qErr)
+			respBody, _ := io.ReadAll(qResp.Body)
+			_ = qResp.Body.Close()
+			assert.Equal(t, http.StatusBadRequest, qResp.StatusCode, "expected 400 for %s, got body=%s", tc.name, string(respBody))
+		})
+	}
+
+	// 17. Test OTLP Error Semantics: malformed payload -> 400 (non-retryable), S3 outage -> 503 + Retry-After (retryable)
+	badOTLPReq, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/traces", bytes.NewReader([]byte("not-valid-protobuf")))
+	require.NoError(t, err)
+	badOTLPReq.Header.Set("Content-Type", "application/x-protobuf")
+	badOTLPResp, err := client.Do(badOTLPReq)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, badOTLPResp.StatusCode)
+	_ = badOTLPResp.Body.Close()
+
+	// Shut down S3 to simulate a storage outage; ingestion must return 503 (never 200 OK) and clean up staging files
+	s3Server.Close()
+	outageReq, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/traces", bytes.NewReader(tracesBytes))
+	require.NoError(t, err)
+	outageReq.Header.Set("Content-Type", "application/x-protobuf")
+	outageResp, err := client.Do(outageReq)
+	require.NoError(t, err)
+	outageBody, _ := io.ReadAll(outageResp.Body)
+	_ = outageResp.Body.Close()
+	assert.Equal(t, http.StatusServiceUnavailable, outageResp.StatusCode, "S3 outage must return 503, got body=%s", string(outageBody))
+	assert.Equal(t, "5", outageResp.Header.Get("Retry-After"))
+
+	leakedFiles, err := filepath.Glob(filepath.Join(outputDir, "traces", "*.parquet"))
+	require.NoError(t, err)
+	assert.Empty(t, leakedFiles, "failed commit must still clean up local staging parquet file")
 }
 
 func buildSampleTraces(serviceName string, count int) ptraceotlp.ExportRequest {

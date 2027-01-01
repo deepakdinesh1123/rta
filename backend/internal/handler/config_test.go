@@ -26,8 +26,8 @@ func TestConfigHandler_ServeHTTP(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if resp.DefaultPreset != "all" {
-		t.Errorf("expected default preset 'all', got %q", resp.DefaultPreset)
+	if resp.DefaultPreset != "1h" {
+		t.Errorf("expected default preset '1h', got %q", resp.DefaultPreset)
 	}
 
 	if resp.Environment == nil || *resp.Environment != "production" {
@@ -53,5 +53,12 @@ func TestConfigHandler_ServeHTTP(t *testing.T) {
 
 	if !found1h {
 		t.Errorf("expected preset '1h' to be present")
+	}
+
+	if len(resp.MetricsConfig.SeriesColors) == 0 {
+		t.Errorf("expected non-empty metrics_config.series_colors")
+	}
+	if len(resp.MetricsConfig.UnitScales) == 0 {
+		t.Errorf("expected non-empty metrics_config.unit_scales")
 	}
 }

@@ -20,7 +20,7 @@ func TestLogsToRecordBatch_Empty(t *testing.T) {
 	defer batch.Release()
 
 	assert.Equal(t, int64(0), batch.NumRows())
-	assert.Equal(t, int64(16), batch.NumCols())
+	assert.Equal(t, int64(17), batch.NumCols())
 }
 
 func TestLogsToRecordBatch_ValidLogs(t *testing.T) {
@@ -69,7 +69,7 @@ func TestLogsToRecordBatch_ValidLogs(t *testing.T) {
 	defer batch.Release()
 
 	assert.Equal(t, int64(2), batch.NumRows())
-	assert.Equal(t, int64(16), batch.NumCols())
+	assert.Equal(t, int64(17), batch.NumCols())
 
 	// Validate columns
 	schema := batch.Schema()
@@ -84,3 +84,9 @@ func TestLogsToRecordBatch_ValidLogs(t *testing.T) {
 	assert.Equal(t, "span_id", schema.Field(9).Name)
 }
 
+
+func TestTokenizeBody(t *testing.T) {
+	got := TokenizeBody("Connection TIMEOUT to db-01: timeout after 30s (a)")
+	assert.Equal(t, []string{"connection", "timeout", "to", "db", "01", "after", "30s"}, got)
+	assert.Nil(t, TokenizeBody(""))
+}

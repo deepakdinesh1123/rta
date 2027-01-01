@@ -16,9 +16,10 @@ Testing the RTA backend and telemetry pipeline requires validating four strict q
 ### 1. Unit Tests (`backend/internal/...`)
 - `traces_test.go`: Asserts exact Arrow schema generation, dictionary encodings, and attribute normalization for traces.
 - `metrics_test.go`: Tests columnar Arrow generation for Gauges, Sums, and Histograms.
-- `logs_test.go`: Tests 16-column Arrow normalization for logs and polymorphic JSON body representations.
-- `writer_test.go`: Asserts atomic file publishing (`.tmp.parquet` -> `fsync` -> rename) and compression codecs (`snappy`, `zstd`).
-- `cache_test.go`: Verifies LRU eviction and Parquet footer byte-range detection heuristics.
+- `logs_test.go`: Tests 17-column Arrow normalization for logs (`body_tokens`) and polymorphic JSON body representations.
+- `writer_test.go` & `bloom_test.go`: Asserts atomic file publishing (`.tmp.parquet` -> `fsync` -> rename), `trace_id` bloom filters, and compression codecs (`snappy`, `zstd`).
+- `query_test.go`: Verifies AST SQL validation, time-range scoping, two-stage metric rollups, Arrow IPC / JSON serialization limits, result cache, and admission backpressure.
+- `config_test.go` & `catalog_test.go`: Verifies environment config parsing, DSN redaction, and service catalog caching.
 
 Run:
 ```bash
@@ -26,13 +27,12 @@ devenv tasks run test:unit
 ```
 
 ### 2. End-to-End Integration Tests (`backend/test/integration/...`)
-Comprehensive test spinning up the complete backend service over real HTTP transports, verifying:
+Comprehensive tests spinning up the backend over real HTTP transports and SeaweedFS, verifying:
 - Database connectivity check and dynamic SQLite migrations on startup.
 - Direct OTLP HTTP Protobuf intake for `/v1/traces`, `/v1/metrics`, and `/v1/logs`.
-- Dynamic microservice registration across all three signals in SQLite via `GET /api/v1/services`.
-- Atomic Parquet file generation and Apache Arrow metadata validation.
-- Partition-pruned file discovery via `POST /api/v1/query/manifest`.
-- Streaming byte-range storage proxy requests via `GET /api/v1/storage/*` with in-memory footer cache hits (`X-Cache: HIT`, `PAR1` magic bytes).
+- Dynamic microservice registration across all three signals via `GET /api/v1/services`.
+- Atomic Parquet staging, DuckLake ACID commits to S3, and partition pruning.
+- Server-side query execution across `/api/v1/traces`, `/api/v1/metrics`, `/api/v1/logs`, and `POST /api/v1/query` returning Apache Arrow IPC and JSON results.
 
 Run:
 ```bash

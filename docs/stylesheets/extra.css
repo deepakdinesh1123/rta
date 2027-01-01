@@ -1,0 +1,73 @@
+:root {
+  --md-primary-fg-color: #4f46e5;
+  --md-primary-fg-color--light: #6366f1;
+  --md-primary-fg-color--dark: #3730a3;
+  --md-accent-fg-color: #6366f1;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #0b0d12;
+  --md-default-bg-color--light: #11141c;
+  --md-code-bg-color: #121620;
+  --md-primary-fg-color: #4f46e5;
+  --md-accent-fg-color: #818cf8;
+}
+
+.rta-hero {
+  padding: 2.2rem 0 1.4rem;
+}
+
+.rta-hero-badge {
+  display: inline-block;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--md-accent-fg-color);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  margin-bottom: 0.9rem;
+}
+
+.rta-hero h1 {
+  font-size: 2.4rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  margin: 0 0 0.9rem;
+}
+
+.rta-hero p {
+  font-size: 1.05rem;
+  max-width: 44rem;
+  opacity: 0.86;
+  margin: 0 0 1.5rem;
+  line-height: 1.6;
+}
+
+.rta-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.md-typeset .grid.cards > ul > li {
+  border-radius: 0.6rem;
+  transition: border-color 0.2s ease, transform 0.15s ease;
+}
+
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: var(--md-accent-fg-color);
+  transform: translateY(-2px);
+}
+
+.md-typeset img.rta-screenshot {
+  border-radius: 0.65rem;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.35);
+  margin: 1rem 0 1.5rem;
+  width: 100%;
+  height: auto;
+}

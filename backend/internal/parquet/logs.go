@@ -35,6 +35,8 @@ func LogsToRecordBatch(alloc memory.Allocator, ld plog.Logs) (arrow.RecordBatch,
 	scopeNameBuilder := builder.Field(13).(*array.StringBuilder)
 	scopeVersionBuilder := builder.Field(14).(*array.StringBuilder)
 	scopeAttrBuilder := builder.Field(15).(*array.StringBuilder)
+	tokensBuilder := builder.Field(16).(*array.ListBuilder)
+	tokenValueBuilder := tokensBuilder.ValueBuilder().(*array.StringBuilder)
 
 	resLogs := ld.ResourceLogs()
 	for i := 0; i < resLogs.Len(); i++ {
@@ -79,6 +81,10 @@ func LogsToRecordBatch(alloc memory.Allocator, ld plog.Logs) (arrow.RecordBatch,
 				// Polymorphic body handling
 				bodyStr, bodyJSON := extractLogBody(lr.Body())
 				bodyStringBuilder.Append(bodyStr)
+				tokensBuilder.Append(true)
+				for _, tok := range TokenizeBody(bodyStr) {
+					tokenValueBuilder.Append(tok)
+				}
 				if bodyJSON != "" {
 					bodyJSONBuilder.Append(bodyJSON)
 				} else {

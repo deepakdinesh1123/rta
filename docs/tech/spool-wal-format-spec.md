@@ -1,5 +1,8 @@
 # Spool / WAL Binary Format Specification
 
+!!! info "Planned Feature — Phase 7"
+    This binary `.spool` format specification is designed for **Phase 7** and is **not yet implemented** in `v0.0.1` Alpha. See the [Roadmap](../roadmap.md#phase-7-durable-spool-wal-protocol).
+
 ## Overview
 
 The Write-Ahead Log (WAL) / Spool format is an append-only, crash-resilient binary format designed for low-latency writes, sequential disk I/O, and unambiguous recovery boundaries.

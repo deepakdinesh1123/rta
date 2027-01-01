@@ -6,10 +6,10 @@ import (
 
 const (
 	// LogSchemaVersion is the current schema version for log Parquet files.
-	LogSchemaVersion int32 = 1
+	LogSchemaVersion int32 = 2
 )
 
-// LogArrowSchema returns the 16-column Arrow schema for logs Parquet files.
+// LogArrowSchema returns the 17-column Arrow schema for logs Parquet files.
 var LogArrowSchema = arrow.NewSchema(
 	[]arrow.Field{
 		{Name: "schema_version", Type: arrow.PrimitiveTypes.Int32, Nullable: false},
@@ -28,7 +28,7 @@ var LogArrowSchema = arrow.NewSchema(
 		{Name: "scope_name", Type: arrow.BinaryTypes.String, Nullable: true},
 		{Name: "scope_version", Type: arrow.BinaryTypes.String, Nullable: true},
 		{Name: "scope_attributes_json", Type: arrow.BinaryTypes.String, Nullable: true},
+		{Name: "body_tokens", Type: arrow.ListOf(arrow.BinaryTypes.String), Nullable: true},
 	},
 	nil,
 )
-

@@ -1,0 +1,37 @@
+services:
+  otel-collector:
+    image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.139.0
+    user: "0:0"
+    command: ["--config=/etc/otelcol-config.yml"]
+    volumes:
+      - ./otelcol-config.yml:/etc/otelcol-config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+
+  hotrod:
+    image: jaegertracing/example-hotrod:latest
+    command: ["all", "--otel-exporter=otlp"]
+    ports:
+      - "8088:8080"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+    depends_on:
+      - otel-collector
+    restart: unless-stopped
+
+  traffic:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sleep 3
+        while true; do
+          for c in 123 392 731 567; do
+            curl -fsS "http://hotrod:8080/dispatch?customer=$$c" >/dev/null 2>&1 || true
+            sleep 3
+          done
+        done
+    depends_on:
+      - hotrod
+    restart: unless-stopped

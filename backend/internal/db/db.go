@@ -1,44 +1,74 @@
 package db
 
 import (
-	"context"
+	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
-// ServiceRecord represents metadata for a registered service.
-type ServiceRecord struct {
-	Name        string    `json:"name"`
-	HasTraces   bool      `json:"has_traces"`
-	HasMetrics  bool      `json:"has_metrics"`
-	HasLogs     bool      `json:"has_logs"`
-	Signals     []string  `json:"signals"`
-	FirstSeenAt time.Time `json:"first_seen_at"`
-	LastSeenAt  time.Time `json:"last_seen_at"`
-}
-
-// DB defines the raw SQL storage operations for RTA telemetry catalog without any ORM.
-type DB interface {
-	Close() error
-	Driver() string
-	Ping(ctx context.Context) error
-	RecordService(ctx context.Context, name string, signal string, timestamp time.Time) error
-	RecordServices(ctx context.Context, names []string, signal string, timestamp time.Time) error
-	ListServices(ctx context.Context) ([]string, error)
-	ListServicesDetailed(ctx context.Context) ([]ServiceRecord, error)
-}
-
-// Open initializes and runs migrations on the configured database driver (sqlite or postgres).
-func Open(driverName, dsn string) (DB, error) {
+// Open initializes, connects, migrates, and returns a *sql.DB connection pool.
+func Open(driverName, dsn string) (_ *sql.DB, err error) {
 	driver := strings.ToLower(strings.TrimSpace(driverName))
 	switch driver {
 	case "sqlite", "sqlite3":
-		return newSQLiteDB(dsn)
+		if dsn == "" {
+			dsn = "data/rta.db"
+		}
+		if !strings.HasPrefix(dsn, "file:") && dsn != ":memory:" && !strings.Contains(dsn, "mode=memory") {
+			dir := filepath.Dir(dsn)
+			if dir != "." && dir != "/" {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					return nil, fmt.Errorf("failed to create sqlite directory %s: %w", dir, err)
+				}
+			}
+		}
+		sqlDB, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open sqlite database: %w", err)
+		}
+		defer func() {
+			if err != nil {
+				_ = sqlDB.Close()
+			}
+		}()
+
+		// SQLite supports a single writer; serialize pool writes and enable WAL + busy_timeout to prevent SQLITE_BUSY.
+		sqlDB.SetMaxOpenConns(1)
+		if _, err = sqlDB.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;"); err != nil {
+			return nil, fmt.Errorf("failed to configure sqlite pragmas: %w", err)
+		}
+		if err = RunMigrations(sqlDB, "sqlite"); err != nil {
+			return nil, fmt.Errorf("sqlite migrations failed: %w", err)
+		}
+		return sqlDB, nil
+
 	case "postgres", "postgresql":
-		return newPostgresDB(dsn)
+		if dsn == "" {
+			return nil, fmt.Errorf("postgres DSN cannot be empty")
+		}
+		sqlDB, err := sql.Open("postgres", dsn)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open postgres database: %w", err)
+		}
+		defer func() {
+			if err != nil {
+				_ = sqlDB.Close()
+			}
+		}()
+
+		sqlDB.SetMaxOpenConns(25)
+		sqlDB.SetMaxIdleConns(10)
+		sqlDB.SetConnMaxLifetime(5 * time.Minute)
+
+		if err = RunMigrations(sqlDB, "postgres"); err != nil {
+			return nil, fmt.Errorf("postgres migrations failed: %w", err)
+		}
+		return sqlDB, nil
+
 	default:
 		return nil, fmt.Errorf("unsupported database driver %q (expected 'sqlite' or 'postgres')", driverName)
 	}
 }
-

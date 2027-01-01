@@ -1,133 +1,86 @@
-# RTA (Real-Time Analytics)
+# RTA
 
-High-performance, self-hostable observability data pipeline built as a unified **Go Backend Service for OpenTelemetry traces, metrics, and logs**.
+A lightweight, self-hosted observability platform for OpenTelemetry **traces, metrics, and logs**.
 
-RTA ingests streaming OpenTelemetry telemetry via standard OTLP HTTP endpoints (`/v1/traces`, `/v1/metrics`, `/v1/logs`), translates them directly into versioned, immutable Apache Parquet files using Apache Arrow Go v18, streams them to S3-compatible object storage (SeaweedFS, MinIO, AWS S3), and serves an authenticated streaming byte-range storage proxy with in-memory Parquet footer caching for instant zero-copy analytical queries using DuckDB (CLI, server, and in-browser DuckDB-Wasm).
+RTA accepts standard OTLP/HTTP telemetry directly, stores it as Parquet in S3-compatible object storage via DuckLake, and runs all queries server-side with DuckDB. It ships with a fast web dashboard for exploring services, trace waterfalls, metrics, logs, and ad-hoc SQL — without needing a heavy cluster to get started.
 
----
+**[Read the Documentation →](https://deepakdinesh1123.github.io/rta/)**
 
-## Architecture Overview
-
-```text
-Application / telemetrygen (Traces, Metrics, Logs)
-          |
-          | OTLP/HTTP Protobuf or JSON (:8080/v1/traces, :8080/v1/metrics, :8080/v1/logs)
-          v
-RTA Go Backend Service (rta-backend)
-  - Direct OTLP HTTP Ingestion Handlers
-  - Apache Arrow Go v18 Columnar Normalizers
-  - Atomic Parquet Writer (staging -> sync -> rename)
-  - S3 Streaming Uploader
-  - In-Memory Parquet Footer LRU Cache
-  - Streaming Byte-Range Storage Proxy (/api/v1/storage/*)
-  - Partition-Pruning Query Manifest Provider (/api/v1/query/manifest)
-          |
-          +-----------------------+
-          |                       |
-          v                       v
-Local Persistent Spool     S3-Compatible Object Storage
-(/spool/*.spool)           (Local SeaweedFS / AWS S3)
-                                  ^
-                                  | Range GET
-                                  v
-                      Backend Storage Proxy
-                                  ^
-                                  | Range GET (cached footers)
-                                  v
-                      DuckDB (CLI & DuckDB-Wasm in Web Dashboard)
-```
+> **Status:** Early Alpha (`v0.0.1`). Core ingestion, storage, server-side querying, and the dashboard are working; durable WAL spooling and compaction are next.
 
 ---
 
-## Features
+## Why RTA?
 
-- **Direct In-Process Ingestion**: High-throughput OTLP HTTP receiver (`/v1/traces`, `/v1/metrics`, `/v1/logs`) supporting compressed Protobuf and JSON without requiring an external OpenTelemetry Collector.
-- **Columnar Arrow Schemas**: 18-column trace schema, 22-column unified metric schema (Gauge, Sum, Histogram, ExpHistogram, Summary), and 16-column log schema matching OpenTelemetry specifications.
-- **Explicit Durability**: Atomic staging writes, Snappy/ZSTD compression, dictionary encoding, and `fsync` (`file.Sync()`) before publishing.
-- **Private S3 Object Storage**: Immediate streaming upload to SeaweedFS, MinIO, or AWS S3 with path-style URL support and automatic bucket provisioning.
-- **Authenticated Storage Proxy & Footer Cache**: Streaming HTTP byte-range proxy (`/api/v1/storage/*`) with LRU caching of Parquet footers in RAM, eliminating pre-signed URLs and accelerating DuckDB queries.
-- **DuckDB Analytical Verification**: Zero-copy projection and filter pushdowns over local or S3 Parquet files via DuckDB HTTP range requests.
-- **Hermetic Toolchain**: Powered by [devenv](https://devenv.sh) (Nix) with pinned Go 1.26, `oapi-codegen`, DuckDB, SeaweedFS, and MkDocs.
+- **One binary, zero collector required** — point any OpenTelemetry SDK or collector straight at `:8080/v1/{traces,metrics,logs}` over OTLP/HTTP (Protobuf or JSON).
+- **Open formats on object storage** — telemetry lands as immutable Parquet files in private S3 storage (SeaweedFS, MinIO, or AWS S3) managed by DuckLake.
+- **Fast server-side queries** — pre-built views for traces, metrics, and logs plus a sandboxed read-only SQL studio powered by DuckDB. S3 stays private and never touches the browser.
+- **Built-in web UI** — inspect services, trace waterfalls, latency distributions, two-stage metric rollups, correlated logs, and custom charts out of the box.
 
 ---
 
 ## Quick Start
 
-### 1. Prerequisites
-Install [Nix](https://nixos.org/download/) and [devenv](https://devenv.sh/getting-started/):
-```bash
-# Enter hermetic dev shell
-devenv shell
-```
+Start the full stack (SeaweedFS, RTA backend, and web dashboard) with Docker Compose:
 
-### 2. Available Tasks
-```bash
-# List all workflow tasks
-devenv tasks list
-
-# Run unit tests with race detection and linter
-devenv tasks run check:all
-
-# Build backend service binary
-devenv tasks run backend:build
-```
-
-### 3. Run Pipeline via Docker Compose
-
-Start the full stack (SeaweedFS, Backend Service, and Dashboard):
 ```bash
 docker compose up -d
 ```
-Access the dashboard at `http://localhost:3000`.
 
-To generate synthetic telemetry on demand:
+- **Dashboard:** http://localhost:3000
+- **OTLP/HTTP Endpoint:** http://localhost:8080 (`/v1/traces`, `/v1/metrics`, `/v1/logs`)
+
+### Send Some Test Telemetry
+
+Run the bundled telemetry generator to populate sample traces, metrics, and logs:
+
 ```bash
-docker compose --profile telemetry up telemetrygen
-# or run via devenv task:
-devenv tasks run telemetry:generate
+docker compose --profile telemetry run --rm telemetrygen
 ```
 
-Verify output Parquet files in S3 using DuckDB:
+Or point any OpenTelemetry-instrumented app at RTA:
+
 ```bash
-devenv tasks run verify:s3:traces
-devenv tasks run verify:s3:metrics
-devenv tasks run verify:s3:logs
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
 ---
 
-## Project Roadmap
+## Local Development
 
-| Phase | Description | Status |
-| :---: | :--- | :---: |
-| **0** | **Environment & Docs**: Hermetic Nix toolchain, specifications, MkDocs. | **COMPLETED** |
-| **1** | **Initial Pipeline Prototype**: Prototype Arrow conversion and initial Parquet staging pipeline. | **COMPLETED** |
-| **2** | **Parquet Engine, Schemas & S3 Storage**: Arrow Go v18 schemas, atomic writer, S3 streaming, DuckDB S3 validation. | **COMPLETED** |
-| **3** | **Web Dashboard**: DuckDB-Wasm in-browser query execution, S3 telemetry querying UI, trace waterfall and metric charts. | **COMPLETED** |
-| **4** | **Logs Signal & Storage**: OpenTelemetry logs signal (`plog.Logs`) Arrow normalization, logs Parquet table, S3 streaming, and DuckDB validation. | **COMPLETED** |
-| **5** | **Go Backend & Storage Proxy**: Unified Go Chi service (`go-chi/chi/v5`), OpenAPI 3.1 contract (`api/openapi.yaml`), direct OTLP HTTP ingestion (`/v1/traces`, `/v1/metrics`, `/v1/logs`), authenticated streaming byte-range storage proxy with in-memory footer caching, and manifest API. Merged parquet exporter engine into backend and eliminated custom collector. | **COMPLETED** |
-| **6** | **Durable Spool & WAL Protocol**: Append-only WAL, fsync boundary, rotation worker, startup crash recovery. | Pending |
-| **7** | **End-to-End Benchmarks & Compaction**: Real-world benchmark harness across traces, metrics, logs, and small-file compactor. | Pending |
-| **8** | **DuckLake Catalog & Enterprise Auth**: Relational metadata catalog, ACID commits, sub-10ms partition pruning, Enterprise SSO / OAuth2 (OIDC) federation, and autonomous AI Agent API key access control. | Future |
-| **9** | **Session Replay & Frontend Observability**: `rrweb` DOM mutation recording, client PII masking, columnar Parquet session storage, bi-directional trace correlation, and integrated multi-track player dashboard. | Future |
+RTA uses [devenv](https://devenv.sh) (Nix) to keep Go, Node, DuckDB, SeaweedFS, and MkDocs pinned and reproducible.
+
+```bash
+devenv shell
+devenv tasks list
+```
+
+Common tasks:
+
+```bash
+devenv tasks run check:all       # lint + unit & integration tests
+devenv tasks run backend:build   # build rta-backend binary
+devenv tasks run docs:serve      # preview docs locally
+```
+
+---
+
+## What's Next
+
+- **Durable Spool & WAL** — crash-safe local write-ahead log and batched DuckLake commits.
+- **Compaction & Benchmarks** — small-file compaction across signals and end-to-end throughput benchmarks.
+- **Auth & Multi-Tenancy** — SSO/OIDC and scoped API keys.
+- **Session Replay** — frontend session recording correlated with backend traces.
 
 ---
 
 ## Documentation
 
-Comprehensive design documents and technical specifications are available in [`docs/`](docs/):
-- [Architecture Overview](docs/design/01-architecture-overview.md)
-- [OTLP Ingestion & Storage Engine](docs/design/02-otlp-ingestion-and-storage-engine.md)
-- [Trace Parquet Schema](docs/tech/parquet-schema-spec.md)
-- [Metrics Parquet Schema](docs/tech/metrics-parquet-schema-spec.md)
-- [Logs Parquet Schema](docs/tech/logs-parquet-schema-spec.md)
-- [Backend Service & Storage Proxy](docs/design/10-backend-service-and-storage-proxy.md)
-- [Future Phases & DuckLake Architecture](docs/design/06-future-phases.md)
+Architecture notes, storage schemas, API contracts, and configuration references live in the hosted docs:
 
-Run documentation server locally:
-```bash
-devenv tasks run docs:serve
-```
+- **Online:** https://deepakdinesh1123.github.io/rta/
+- **Source:** [`docs/`](docs/) (run `devenv tasks run docs:serve` locally)
 
 ---
 

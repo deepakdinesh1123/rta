@@ -12,7 +12,7 @@
   ];
 
   env = {
-    CGO_ENABLED = "0";
+    CGO_ENABLED = "1";
   };
 
   tasks = {
@@ -91,7 +91,7 @@
           SET s3_use_ssl=false;
           SET s3_url_style='path';
           SELECT service_name, count(*) AS total_spans 
-          FROM read_parquet('s3://rta-telemetry/traces/**/*.parquet') 
+          FROM read_parquet('s3://rta-telemetry/**/traces/**/*.parquet') 
           GROUP BY service_name;
         "
       '';
@@ -106,7 +106,7 @@
           SET s3_use_ssl=false;
           SET s3_url_style='path';
           SELECT service_name, count(*) AS total_points 
-          FROM read_parquet('s3://rta-telemetry/metrics/**/*.parquet') 
+          FROM read_parquet('s3://rta-telemetry/**/metrics/**/*.parquet') 
           GROUP BY service_name;
         "
       '';
@@ -121,7 +121,7 @@
           SET s3_use_ssl=false;
           SET s3_url_style='path';
           SELECT service_name, count(*) AS total_logs 
-          FROM read_parquet('s3://rta-telemetry/logs/**/*.parquet') 
+          FROM read_parquet('s3://rta-telemetry/**/logs/**/*.parquet') 
           GROUP BY service_name;
         "
       '';
